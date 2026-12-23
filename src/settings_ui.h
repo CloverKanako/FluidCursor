@@ -1,10 +1,18 @@
 #pragma once
 
 #include "config.h"
+#include "sdf_rasterizer.h"
+
 #include <Windows.h>
 #include <array>
 #include <functional>
+#include <memory>
+#include <string>
 #include <vector>
+
+namespace Gdiplus {
+class Bitmap;
+}
 
 namespace fc {
 
@@ -34,7 +42,7 @@ public:
         bool uiAccessActive,
         const SettingsCallbacks& callbacks);
 
-    // Sync controls when config/enabled changes externally (hotkey, tray menu, config.json hot-reload)
+    // Sync UI when config/enabled changes externally (hotkey, tray menu, config.json hot-reload)
     void SyncFromState(bool enabled, const AppConfig& cfg, bool autoStart, bool uiAccessActive);
 
     void Close();
@@ -42,84 +50,76 @@ public:
     HWND Handle() const { return hwnd_; }
 
 private:
+    enum class HitKind {
+        None,
+        NavTab,
+        MasterToggle,
+        PresetTile,
+        CursorTile,
+        TrailTile,
+        ColorSwatch,
+        MorphTile,
+        ToggleSwitch,
+        Slider,
+        EngineCard,
+        ActionButton
+    };
+
+    struct HitItem {
+        HitKind kind = HitKind::None;
+        int id = 0;
+        RECT rect{};
+        std::wstring tooltip;
+    };
+
     static LRESULT CALLBACK StaticWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     LRESULT WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
-    void CreateControls(HWND hwnd);
-    void PopulateFromState();
-    void ReadControlsAndNotify(bool saveToDisk);
-    void UpdateSliderValueLabels();
-    void InvalidatePreviewButtons();
-    void PickColorForButton(int ctrlId);
-    void DrawColorButton(const DRAWITEMSTRUCT* dis);
-    void DrawPreviewTile(const DRAWITEMSTRUCT* dis);
-    void AddTooltip(HWND ctrl, const wchar_t* text);
+    void RefreshSystemTheme();
+    void ApplyWindowTheme();
+    void EnsurePreviewBitmaps();
+    void RebuildLayout();
+    void Paint(HDC hdc);
+    void HandleClick(const HitItem& item);
+    void UpdateSliderFromX(int sliderId, int mouseX, bool saveToDisk);
+    void NudgeSlider(int sliderId, int stepDelta);
+    void PickColor(int swatchIdx);
+    void NotifyConfigChanged(bool saveToDisk, bool syncPreset);
+    void UpdateHover(int x, int y);
+    void SetTooltipText(const std::wstring& text, const RECT& area);
+    void RequestRepaint();
 
     int S(int dip) const;
+    float Sf(float dip) const;
 
     HINSTANCE hInstance_ = nullptr;
     HWND hwnd_ = nullptr;
     HWND tooltipHwnd_ = nullptr;
     UINT dpi_ = 96;
     ULONG_PTR gdiplusToken_ = 0;
-    HFONT fontRegular_ = nullptr;
-    HFONT fontBold_ = nullptr;
-    HFONT fontTitle_ = nullptr;
-    HBRUSH bgBrush_ = nullptr;
+
+    bool darkMode_ = true;
+    int activeTab_ = 0; // 0 = 外观预设, 1 = 手感微调, 2 = 引擎与系统
+    int hoverIndex_ = -1;
+    int activeSliderId_ = -1;
+    int pressedIndex_ = -1;
+    bool trackingMouse_ = false;
+    std::wstring lastTooltipText_;
 
     SettingsCallbacks callbacks_{};
     AppConfig currentCfg_{};
     bool currentEnabled_ = true;
     bool currentAutoStart_ = false;
     bool currentUIAccess_ = false;
-    bool suppressEvents_ = false;
     COLORREF customColorSlots_[16]{};
 
-    // Control handles
-    HWND chkEnabled_ = nullptr;
+    std::vector<HitItem> hitItems_;
 
-    // Owner-drawn graphical preview buttons (no dropdowns, no text labels!)
-    static constexpr size_t kThemeCount = 6;
-    static constexpr size_t kCursorStyleCount = 5;
-    static constexpr size_t kTrailStyleCount = 5;
-    std::array<HWND, kThemeCount> btnThemeTiles_{};
-    std::array<HWND, kCursorStyleCount> btnCursorTiles_{};
-    std::array<HWND, kTrailStyleCount> btnTrailTiles_{};
-
-    struct EffectControl {
-        HWND check;
-        bool AppConfig::* flag;
-    };
-    std::vector<EffectControl> effects_;
-
-    HWND btnColorMain_ = nullptr;
-    HWND btnColorAccent_ = nullptr;
-    HWND btnColorTrail_ = nullptr;
-
-    struct SliderRow {
-        HWND slider = nullptr;
-        HWND valLabel = nullptr;
-    };
-    SliderRow sldArrowSize_{};
-    SliderRow sldTrailWidth_{};
-    SliderRow sldTrailDur_{};
-    SliderRow sldTrailOpacity_{};
-    SliderRow sldMorphSpeed_{};
-    SliderRow sldMorphIn_{};
-    SliderRow sldMorphOut_{};
-    SliderRow sldAutoHide_{};
-    SliderRow sldTrailNodes_{};
-
-    HWND chkPhysicsBlur_ = nullptr;
-    HWND chkKeepOrient_ = nullptr;
-    HWND chkShakeLocate_ = nullptr;
-    HWND chkExcludeCapture_ = nullptr;
-    HWND chkClickPulse_ = nullptr;
-    HWND chkFullscreen_ = nullptr;
-    HWND chkEnableHotkeys_ = nullptr;
-    HWND chkAutoStart_ = nullptr;
-    HWND chkHideTray_ = nullptr;
-    HWND btnUIAccess_ = nullptr;
+    // Live SDF-rendered preview bitmaps (guaranteed 100% pixel-identical to screen cursor & trail)
+    SdfRasterizer previewRast_;
+    std::array<std::unique_ptr<Gdiplus::Bitmap>, 5> cursorPreviews_;
+    std::array<std::unique_ptr<Gdiplus::Bitmap>, 5> trailPreviews_;
+    std::string previewCacheKey_;
 };
 
 } // namespace fc

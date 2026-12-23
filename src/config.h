@@ -7,19 +7,19 @@
 
 namespace fc {
 
-inline constexpr const wchar_t* kAppVersionW = L"1.6.0";
-inline constexpr const char* kAppVersionA = "1.6.0";
+inline constexpr const wchar_t* kAppVersionW = L"2.0.0";
+inline constexpr const char* kAppVersionA = "2.0.0";
 
 // Standard upper-left pointer rest orientation (-116 deg in screen Y-down coords)
 inline constexpr float kRestAngleRad = -2.0245819f;
 
 enum class ThemePreset : int {
-    Mist     = 0,  // Minimalist frosted translucent silver-white (matches reference video)
-    Skydive  = 1,  // OpenAI Skydive inspired crisp ice-blue & white glow
-    Obsidian = 2,  // High-contrast dark ink with soft white rim (great for light apps)
-    Pure     = 3,  // Ultra-subtle ghost mist for dark mode focus
-    Custom   = 4,  // Custom user HEX colors from customColor / customAccent / customTrailColor
-    Invert   = 5   // High-contrast dual-polarity translucent theme readable on both black & white
+    Mist     = 0,  // 极简雾银: frosted translucent silver-white, clean minimal comet
+    Skydive  = 1,  // 冰蓝流光: OpenAI Skydive ice-blue glow + full high-speed effects
+    Obsidian = 2,  // 墨曜高反差: crisp dark ink + pure white rim for light backgrounds
+    Pure     = 3,  // 霓虹流体: iridescent fluid vortex + origami PaperPlane showcase
+    Custom   = 4,  // 自定义: auto-selected whenever any appearance/feel setting is customized
+    Invert   = 5   // 黑白自适应: dual-polarity frosted dark/white contrast for any background
 };
 
 enum class CursorStyle : int {
@@ -36,6 +36,11 @@ enum class TrailStyle : int {
     Beads   = 2,   // osu! inspired fading luminous orb trail along spline
     Minimal = 3,   // Ultra-slim razor-clean whisper ribbon
     Fluid   = 4    // Iridescent fluid-vortex ribbon with analytical swirl shimmer
+};
+
+enum class MorphAnimStyle : int {
+    Grow = 0,      // Default: keep current cursor orientation and grow/retract smoothly along its shape
+    Spin = 1       // Classic: align to travel direction and spin back along curved arc
 };
 
 struct ColorRGBA {
@@ -59,47 +64,55 @@ struct AppConfig {
     ThemePreset preset = ThemePreset::Mist;
     CursorStyle cursorStyle = CursorStyle::Skydive;
     TrailStyle trailStyle = TrailStyle::Comet;
+    MorphAnimStyle morphAnimation = MorphAnimStyle::Grow;
 
     // Geometry in logical DIPs (automatically scaled by monitor DPI)
     float arrowSize = 22.0f;        // Overall cursor size in DIPs
     float trailWidth = 10.5f;       // Trail head diameter in DIPs
     float trailDurationMs = 175.0f; // Trail lifetime in milliseconds (or shutter scale in physics mode)
     float trailOpacity = 0.42f;     // Peak trail opacity [0.05..1.0]
-    bool speedColors = true;  // Brighten and densify the trail as speed rises
+    bool speedColors = false;       // Brighten and densify the trail as speed rises
     float arrowOpacity = 0.94f;     // Rest cursor opacity [0.2..1.0]
 
     // Velocity-driven morph tuning (logical DIPs/sec)
     float morphStartSpeed = 240.0f; // Below this: crisp cursor with zero trail
     float morphFullSpeed = 1050.0f; // Above this: fully morphed into fluid trail
-    bool slashEffect = true;  // Fine blade core and directional flare during fast swipes
-    float morphInMs = 60.0f;        // Fluid centroid melt into trail on swipe
-    float morphOutMs = 120.0f;      // Smooth, natural bloom back on stop
+    bool slashEffect = false;       // Fine blade core and directional flare during fast swipes
+    float morphInMs = 75.0f;        // Smooth shape-aligned melt into trail on swipe
+    float morphOutMs = 135.0f;      // Smooth, natural bloom/grow back on stop
 
     // Behavior & performance toggles
     bool hideSystemArrow = true;
     bool pauseInFullscreen = true;
     bool clickPulse = true;
-    bool directionalRecovery = true;  // CW/CCW curvature-aware bloom & angular settle (when arrow rotates)
-    bool keepArrowOrientation = false;// Keep upright rest arrow orientation during morph & recovery (zero spin)
+    bool directionalRecovery = true;  // CW/CCW curvature-aware bloom & angular settle (in Spin mode)
     bool physicsMotionBlur = false;   // Frame-displacement physical shutter motion blur trail mode
     bool shakeToLocate = false;       // macOS-style shake cursor rapidly to enlarge & locate
+    bool cpuRendering = true;         // Participate in tile shading while the GPU is running
+    bool gpuAcceleration = true;      // Optional D3D11 compute, with same-frame CPU fallback
     bool excludeFromCapture = false;  // Hide overlay cursor from screenshots / screen capture (WDA_EXCLUDEFROMCAPTURE)
+    bool hardwareCursorMode = false;  // Synthesize 32bpp ARGB hardware cursors for physical 0ms pointer latency
+    bool autoHardwareCursorInRemote = true; // Automatically enable 0ms hardware cursor mode during Parsec / RDP remote sessions
+    float remoteCursorScale = 0.55f;  // Scale multiplier [0.20..2.50] for all 0ms hardware cursor modes (decoupled from host DPI)
     bool enableHotkeys = true;        // Register global hotkeys (disable to avoid colliding with other apps)
     std::string toggleHotkey = "Ctrl+Alt+M";
     std::string settingsHotkey = "Ctrl+Alt+S";
     bool hideTrayIcon = false;        // Hide taskbar tray icon (reopen settings via hotkey or re-launching exe)
-    float glowStrength = 0.18f;
-    bool sparkParticles = true;  // Emit short-lived sparks behind fast pointer movement
+    float glowStrength = 0.16f;
+    bool sparkParticles = false;      // Emit short-lived sparks behind fast pointer movement
     float autoHideDelaySec = 0.0f;    // 0 = disabled; >0 = smoothly fade out cursor after N idle seconds
     int maxTrailNodes = 48;           // 12..128 spline nodes (higher = zero segmentation on fast wide arcs)
     std::vector<std::string> disabledProcesses; // Foreground process names where FluidCursor pauses automatically
 
-    // Custom hex colors (active when preset == "custom")
-    std::string customColorHex = "#DCE4F0";
-    std::string customAccentHex = "#7EC8FF";
-    std::string customTrailHex = "";
+    // Explicit HEX colors (synchronized transparently by ApplyPreset; edited directly in Custom mode)
+    std::string customColorHex = "#E3E8F2";
+    std::string customAccentHex = "#4B5568";
+    std::string customTrailHex = "#A8B2C2";
 
     ThemeColors ResolveTheme() const;
+    void ApplyPreset(ThemePreset p);
+    ThemePreset DetectMatchingPreset() const;
+    void SyncPresetFromValues();
 };
 
 class ConfigManager {
@@ -118,6 +131,7 @@ public:
     void SetPreset(ThemePreset preset);
     void SetCursorStyle(CursorStyle style);
     void SetTrailStyle(TrailStyle style);
+    void SetMorphAnimation(MorphAnimStyle style);
     void SetAutoHideDelaySec(float sec);
     void UpdateConfig(const AppConfig& cfg, bool saveToDisk);
     void ResetToDefaults();
@@ -137,6 +151,7 @@ private:
 };
 
 const wchar_t* PresetDisplayName(ThemePreset preset);
+const wchar_t* PresetShortSubtitle(ThemePreset preset);
 std::string PresetKeyName(ThemePreset preset);
 ThemePreset ParsePresetKey(const std::string& key);
 
@@ -147,5 +162,9 @@ CursorStyle ParseCursorStyleKey(const std::string& key);
 const wchar_t* TrailStyleDisplayName(TrailStyle style);
 std::string TrailStyleKeyName(TrailStyle style);
 TrailStyle ParseTrailStyleKey(const std::string& key);
+
+const wchar_t* MorphAnimStyleDisplayName(MorphAnimStyle style);
+std::string MorphAnimStyleKeyName(MorphAnimStyle style);
+MorphAnimStyle ParseMorphAnimStyleKey(const std::string& key);
 
 } // namespace fc

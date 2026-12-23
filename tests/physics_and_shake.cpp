@@ -110,7 +110,7 @@ bool TestShakeToLocate() {
 bool TestFixedArrowOrientation(bool physics, float direction) {
     fc::AppConfig cfg{};
     cfg.physicsMotionBlur = physics;
-    cfg.keepArrowOrientation = true;
+    cfg.morphAnimation = fc::MorphAnimStyle::Grow;
 
     fc::MotionEngine engine;
     engine.Reset(540.0f, 400.0f, 0.0, 1.0f);
@@ -149,7 +149,7 @@ bool TestFixedArrowOrientation(bool physics, float direction) {
 
 bool TestClassicRotatingArrow() {
     fc::AppConfig cfg{};
-    cfg.keepArrowOrientation = false;
+    cfg.morphAnimation = fc::MorphAnimStyle::Spin;
     fc::MotionEngine engine;
     engine.Reset(400.0f, 400.0f, 0.0, 1.0f);
     float maxDev = 0.0f;
@@ -167,6 +167,44 @@ bool TestClassicRotatingArrow() {
     return true;
 }
 
+bool TestGameStylePresetsAndAutoCustom() {
+    fc::AppConfig cfg{};
+    for (fc::ThemePreset p : { fc::ThemePreset::Skydive, fc::ThemePreset::Mist, fc::ThemePreset::Pure,
+                               fc::ThemePreset::Obsidian, fc::ThemePreset::Invert }) {
+        cfg.ApplyPreset(p);
+        if (cfg.preset != p || cfg.DetectMatchingPreset() != p) {
+            std::printf("FAIL preset roundtrip %d\n", static_cast<int>(p));
+            return false;
+        }
+        // Changing any visual parameter must immediately switch to Custom
+        fc::AppConfig tweaked = cfg;
+        tweaked.arrowSize += 4.0f;
+        tweaked.SyncPresetFromValues();
+        if (tweaked.preset != fc::ThemePreset::Custom) {
+            std::printf("FAIL preset %d did not flip to Custom on arrowSize tweak\n", static_cast<int>(p));
+            return false;
+        }
+        // Restoring the exact parameter must recognize the preset again
+        tweaked.arrowSize = cfg.arrowSize;
+        tweaked.SyncPresetFromValues();
+        if (tweaked.preset != p) {
+            std::printf("FAIL preset %d did not auto-match back after restoring arrowSize\n", static_cast<int>(p));
+            return false;
+        }
+        // Changing engine/system preferences must NOT break the visual preset
+        tweaked.gpuAcceleration = false;
+        tweaked.hardwareCursorMode = true;
+        tweaked.autoHideDelaySec = 5.0f;
+        tweaked.SyncPresetFromValues();
+        if (tweaked.preset != p) {
+            std::printf("FAIL preset %d flipped to Custom on non-visual setting change\n", static_cast<int>(p));
+            return false;
+        }
+    }
+    std::printf("PASS game-style presets + auto-Custom detection\n");
+    return true;
+}
+
 } // namespace
 
 int main() {
@@ -181,5 +219,6 @@ int main() {
         ok &= TestFixedArrowOrientation(physics, -1.0f);
     }
     ok &= TestClassicRotatingArrow();
+    ok &= TestGameStylePresetsAndAutoCustom();
     return ok ? 0 : 1;
 }

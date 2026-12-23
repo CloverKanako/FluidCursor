@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <utility>
 
 namespace fc {
@@ -15,11 +16,17 @@ struct Pt2 {
     float x, y;
 };
 
+inline float FastLen(float dx, float dy) noexcept {
+    return std::sqrt(dx * dx + dy * dy);
+}
+
 // Centripetal Catmull-Rom evaluation (alpha = 0.5): mathematically guaranteed zero cusps or overshoot on sharp turns!
 Pt2 EvalCentripetalCR(Pt2 p0, Pt2 p1, Pt2 p2, Pt2 p3, float uNorm) {
     auto segParam = [](Pt2 a, Pt2 b) -> float {
-        float d = std::hypot(b.x - a.x, b.y - a.y);
-        return std::max(std::sqrt(std::max(d, 1e-4f)), 0.05f);
+        float dx = b.x - a.x;
+        float dy = b.y - a.y;
+        float d2 = dx * dx + dy * dy;
+        return std::max(std::sqrt(std::sqrt(std::max(d2, 1e-8f))), 0.05f);
     };
     float t0 = 0.0f;
     float t1 = t0 + segParam(p0, p1);
@@ -186,12 +193,11 @@ void MotionEngine::BuildSmoothTrail(
     else if (cfg.trailStyle == TrailStyle::Fluid) widthMult = 1.12f;
     const float headRadius = (cfg.trailWidth * 0.5f * widthMult) * dpiScale;
 
-    struct ActivePt {
-        float x, y;
-        float u;
-    };
-    std::vector<ActivePt> pts;
-    pts.reserve(pathPoints_.size() + 2);
+    auto& pts = trailPtsBuf_;
+    pts.clear();
+    if (pts.capacity() < pathPoints_.size() + 2) {
+        pts.reserve(std::max<size_t>(64, pathPoints_.size() + 2));
+    }
     pts.push_back({ headX_, headY_, 1.0f });
 
     const float minPtDistSq = 1.25f * dpiScale * dpiScale;
@@ -216,15 +222,18 @@ void MotionEngine::BuildSmoothTrail(
 
     float totalLen = 0.0f;
     for (size_t i = 1; i < pts.size(); ++i) {
-        totalLen += std::hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+        totalLen += FastLen(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
     }
     if (totalLen < 2.5f * dpiScale) {
         return;
     }
 
     // Build ultra-smooth centripetal Catmull-Rom polyline (zero cusps, zero corner segmentation!)
-    std::vector<ActivePt> dense;
-    dense.reserve(512);
+    auto& dense = trailDenseBuf_;
+    dense.clear();
+    if (dense.capacity() < 512) {
+        dense.reserve(512);
+    }
     dense.push_back(pts.front());
 
     const size_t n = pts.size();
@@ -238,7 +247,7 @@ void MotionEngine::BuildSmoothTrail(
             ? Pt2{ pts[i + 2].x, pts[i + 2].y }
             : Pt2{ 2.0f * p2.x - p1.x, 2.0f * p2.y - p1.y };
 
-        float segLen = std::hypot(p2.x - p1.x, p2.y - p1.y);
+        float segLen = FastLen(p2.x - p1.x, p2.y - p1.y);
         int subs = std::clamp(static_cast<int>(std::ceil(segLen / (3.8f * dpiScale))), 1, 16);
 
         for (int s = 1; s <= subs; ++s) {
@@ -249,9 +258,11 @@ void MotionEngine::BuildSmoothTrail(
         }
     }
 
-    std::vector<float> cumLen(dense.size(), 0.0f);
+    auto& cumLen = trailCumLenBuf_;
+    cumLen.resize(dense.size());
+    cumLen[0] = 0.0f;
     for (size_t i = 1; i < dense.size(); ++i) {
-        cumLen[i] = cumLen[i - 1] + std::hypot(dense[i].x - dense[i - 1].x, dense[i].y - dense[i - 1].y);
+        cumLen[i] = cumLen[i - 1] + FastLen(dense[i].x - dense[i - 1].x, dense[i].y - dense[i - 1].y);
     }
 
     float splineLen = cumLen.back();
@@ -318,7 +329,7 @@ void MotionEngine::UpdateSparks(double nowSec, float dt, const AppConfig& cfg, M
 
     const float dx = headX_ - prevFrameX_;
     const float dy = headY_ - prevFrameY_;
-    const float dist = std::hypot(dx, dy);
+    const float dist = FastLen(dx, dy);
     const float heat = SmoothStep(cfg.morphFullSpeed, 1.90f * cfg.morphFullSpeed, smoothSpeedDip_);
     constexpr float drag = 14.0f;
     if (heat > 0.0f && dist > 0.5f && snap.trail.size() >= 2) {
@@ -343,7 +354,7 @@ void MotionEngine::UpdateSparks(double nowSec, float dt, const AppConfig& cfg, M
             for (size_t i = 1; i < snap.trail.size(); ++i) {
                 const auto& a = snap.trail[i - 1];
                 const auto& b = snap.trail[i];
-                const float len = std::hypot(a.x - b.x, a.y - b.y);
+                const float len = FastLen(a.x - b.x, a.y - b.y);
                 if (len < 0.001f) continue;
                 ux = (a.x - b.x) / len;
                 uy = (a.y - b.y) / len;
@@ -397,11 +408,45 @@ MotionSnapshot MotionEngine::Step(
     CursorShape targetShape) {
 
     MotionSnapshot snap{};
+    StepInto(nowSec, dpiScale, cfg, showCursorShape, targetShape, snap);
+    return snap;
+}
+
+void MotionEngine::StepInto(
+    double nowSec,
+    float dpiScale,
+    const AppConfig& cfg,
+    bool showCursorShape,
+    CursorShape targetShape,
+    MotionSnapshot& snap) {
+
+    snap.trail.clear();
+    snap.sparks.clear();
+    snap.slash = 0.0f;
     snap.dpiScale = dpiScale;
     snap.timeSec = static_cast<float>(std::fmod(nowSec, 10000.0));
 
     if (!initialized_) {
-        return snap;
+        snap.headX = 0.0f;
+        snap.headY = 0.0f;
+        snap.morph = 0.0f;
+        snap.arrowAngle = kRestAngleRad;
+        snap.speedDip = 0.0f;
+        snap.clickScale = 1.0f;
+        snap.clickPulse = 0.0f;
+        snap.clickX = 0.0f;
+        snap.clickY = 0.0f;
+        snap.prevShape = 0;
+        snap.currShape = 0;
+        snap.shapeBlend = 1.0f;
+        snap.curveSpin = 0.0f;
+        snap.masterOpacity = 1.0f;
+        snap.minX = snap.minY = snap.maxX = snap.maxY = 0.0f;
+        snap.trailMinX = snap.trailMinY = snap.trailMaxX = snap.trailMaxY = 0.0f;
+        std::memset(snap.quadCorners, 0, sizeof(snap.quadCorners));
+        snap.nextAutoHideWakeSec = -1.0;
+        snap.isIdle = true;
+        return;
     }
 
     // Do not spend the previous idle wait on the first frame of a new movement.
@@ -412,7 +457,7 @@ MotionSnapshot MotionEngine::Step(
     // Physical per-frame displacement (for motion-blur trail & shake-to-locate)
     float frameDx = headX_ - prevFrameX_;
     float frameDy = headY_ - prevFrameY_;
-    float frameDispPx = std::hypot(frameDx, frameDy);
+    float frameDispPx = FastLen(frameDx, frameDy);
     float frameDispDip = frameDispPx / std::max(dpiScale, 0.5f);
 
     // Shake-to-locate detector (macOS-style rapid back-and-forth enlargement)
@@ -492,7 +537,7 @@ MotionSnapshot MotionEngine::Step(
     float netDy = 0.0f;
     if (speedWindow_.size() >= 2) {
         for (size_t i = 1; i < speedWindow_.size(); ++i) {
-            arcLenPx += std::hypot(
+            arcLenPx += FastLen(
                 speedWindow_[i].x - speedWindow_[i - 1].x,
                 speedWindow_[i].y - speedWindow_[i - 1].y);
         }
@@ -519,7 +564,7 @@ MotionSnapshot MotionEngine::Step(
 
     // 3. Update movement direction vector & track signed CW (+) / CCW (-) curvature
     // Only engage direction tracking once moving cleanly past micro-aiming speed so resting arrows NEVER wobble!
-    float netDist = std::hypot(netDx, netDy);
+    float netDist = FastLen(netDx, netDy);
     float minTrackDist = 4.0f * dpiScale;
     float minTrackSpeed = cfg.physicsMotionBlur ? 120.0f : (cfg.morphStartSpeed * 0.55f);
     if (netDist > minTrackDist && smoothSpeedDip_ > minTrackSpeed) {
@@ -529,7 +574,7 @@ MotionSnapshot MotionEngine::Step(
         float dirBlend = 1.0f - std::exp(-dt / 0.020f);
         moveDirX_ += (dirX - moveDirX_) * dirBlend;
         moveDirY_ += (dirY - moveDirY_) * dirBlend;
-        float len = std::hypot(moveDirX_, moveDirY_);
+        float len = FastLen(moveDirX_, moveDirY_);
         if (len > 1e-4f) {
             moveDirX_ /= len;
             moveDirY_ /= len;
@@ -585,10 +630,10 @@ MotionSnapshot MotionEngine::Step(
     if (morph_ < 0.0015f && targetMorph == 0.0f) morph_ = 0.0f;
     if (morph_ > 0.9985f && targetMorph == 1.0f) morph_ = 1.0f;
 
-    // Latch swipe winding direction ONLY during genuine high-speed morphed swipes (>= 0.35)
-    // when arrow orientation follows movement (suppressed when keepArrowOrientation is enabled).
-    const bool useDirectionalSpin = cfg.directionalRecovery && !cfg.keepArrowOrientation;
-    if (useDirectionalSpin) {
+    // Latch swipe winding direction ONLY in Spin mode during genuine high-speed morphed swipes (>= 0.35)
+    // so gentle left/right aiming NEVER produces unwanted wobble!
+    const bool useSpinAnim = (cfg.morphAnimation == MorphAnimStyle::Spin) && cfg.directionalRecovery;
+    if (useSpinAnim) {
         if (morph_ >= 0.35f) {
             wasMorphedHigh_ = true;
             if (std::abs(curveSpinSmooth_) > 0.12f) {
@@ -656,8 +701,11 @@ MotionSnapshot MotionEngine::Step(
     float shapeEased = SmoothStep(0.0f, 1.0f, shapeBlendRaw_);
     float shapeBreathScale = 1.0f + 0.055f * std::sin(shapeEased * kPi) * (1.0f - morph_);
 
-    // 6. Rock-solid aiming orientation + optional fixed-orientation mode (keepArrowOrientation)
-    if (cfg.keepArrowOrientation) {
+    // 6. Rock-solid aiming orientation
+    // In Grow mode (default): preserve the cursor's natural rest angle through both melt-in and bloom-out
+    // (smoothly returning to kRestAngleRad if switched live from Spin mode).
+    // In Spin mode (classic): align to travel direction and spin back along the swipe curvature.
+    if (cfg.morphAnimation == MorphAnimStyle::Grow) {
         float angleDelta = WrapAngleDelta(kRestAngleRad, renderAngle_);
         if (std::abs(angleDelta) < 0.002f) {
             renderAngle_ = kRestAngleRad;
@@ -666,16 +714,15 @@ MotionSnapshot MotionEngine::Step(
             renderAngle_ = WrapAngleDelta(renderAngle_ + angleDelta * angleAlpha, 0.0f);
         }
     } else {
-        // Keep arrow strictly locked to -116 deg until morph >= 0.14 so slow/micro moves NEVER wobble!
         float orientBlend = SmoothStep(0.14f, 0.56f, morph_);
-        float spinOvershootRad = (useDirectionalSpin && morph_ < 0.45f)
+        float spinOvershootRad = (useSpinAnim && morph_ < 0.45f)
             ? (recoverySpinPulse_ * 0.22f * (1.0f - SmoothStep(0.0f, 0.45f, morph_)))
             : 0.0f;
         float targetRestAngle = kRestAngleRad + spinOvershootRad;
         float desiredAngle = LerpAngle(targetRestAngle, moveAngle_, orientBlend);
 
         float angleDelta = WrapAngleDelta(desiredAngle, renderAngle_);
-        if (useDirectionalSpin &&
+        if (useSpinAnim &&
             (targetMorph < morph_ && morph_ > 0.14f && morph_ < 0.85f) &&
             std::abs(latchedSpin_) > 0.22f &&
             std::abs(angleDelta) > 1.75f) {
@@ -783,7 +830,7 @@ MotionSnapshot MotionEngine::Step(
     if (snap.trail.size() >= 3) {
         float ax = snap.trail.front().x - snap.trail.back().x;
         float ay = snap.trail.front().y - snap.trail.back().y;
-        float alen = std::hypot(ax, ay);
+        float alen = FastLen(ax, ay);
         if (alen > 24.0f * dpiScale) {
             float ux = ax / alen;
             float uy = ay / alen;
@@ -821,7 +868,7 @@ MotionSnapshot MotionEngine::Step(
     // Sparks have their own instanced quads. Expand only monitor culling and
     // scissor bounds, leaving the expensive trail shader's OBB unchanged.
     for (const auto& s : snap.sparks) {
-        const float pad = std::hypot(s.dx, s.dy) + 4.0f * s.radius + 2.0f;
+        const float pad = FastLen(s.dx, s.dy) + 4.0f * s.radius + 2.0f;
         minX = std::min(minX, s.x - pad);
         minY = std::min(minY, s.y - pad);
         maxX = std::max(maxX, s.x + pad);
@@ -850,7 +897,7 @@ MotionSnapshot MotionEngine::Step(
     snap.prevShape = std::to_underlying(prevShape_);
     snap.currShape = std::to_underlying(currShape_);
     snap.shapeBlend = shapeEased;
-    snap.curveSpin = useDirectionalSpin
+    snap.curveSpin = useSpinAnim
         ? std::clamp(latchedSpin_ * std::sin(morph_ * kPi) + recoverySpinPulse_ * 0.5f, -1.0f, 1.0f)
         : 0.0f;
     snap.masterOpacity = SmoothStep(0.0f, 1.0f, idleFade_);
@@ -883,8 +930,6 @@ MotionSnapshot MotionEngine::Step(
                   shakeSettled &&
                   (!showCursorShape || angleSettled) &&
                   clickDone;
-
-    return snap;
 }
 
 } // namespace fc

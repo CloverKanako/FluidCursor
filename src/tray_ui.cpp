@@ -201,21 +201,22 @@ void TrayUI::ShowContextMenu(
                 CMD_TOGGLE_ENABLE, L"启用动态变形拖尾\tCtrl+Alt+M");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
+    const ThemePreset activePreset = cfg.DetectMatchingPreset();
     HMENU themeMenu = CreatePopupMenu();
-    AppendMenuW(themeMenu, MF_STRING | (cfg.preset == ThemePreset::Mist ? MF_CHECKED : 0),
-                CMD_PRESET_MIST, L"极简雾白（视频同款）");
-    AppendMenuW(themeMenu, MF_STRING | (cfg.preset == ThemePreset::Skydive ? MF_CHECKED : 0),
-                CMD_PRESET_SKYDIVE, L"Skydive 冰蓝清透");
-    AppendMenuW(themeMenu, MF_STRING | (cfg.preset == ThemePreset::Obsidian ? MF_CHECKED : 0),
-                CMD_PRESET_OBSIDIAN, L"墨曜暗灰（高对比）");
-    AppendMenuW(themeMenu, MF_STRING | (cfg.preset == ThemePreset::Pure ? MF_CHECKED : 0),
-                CMD_PRESET_PURE, L"极轻幽影（深色专注）");
-    AppendMenuW(themeMenu, MF_STRING | (cfg.preset == ThemePreset::Invert ? MF_CHECKED : 0),
-                CMD_PRESET_INVERT, L"黑白反差（全背景自适应）");
+    AppendMenuW(themeMenu, MF_STRING | (activePreset == ThemePreset::Skydive ? MF_CHECKED : 0),
+                CMD_PRESET_SKYDIVE, L"冰蓝流光（全特效流光）");
+    AppendMenuW(themeMenu, MF_STRING | (activePreset == ThemePreset::Mist ? MF_CHECKED : 0),
+                CMD_PRESET_MIST, L"极简雾银（素净彗星）");
+    AppendMenuW(themeMenu, MF_STRING | (activePreset == ThemePreset::Pure ? MF_CHECKED : 0),
+                CMD_PRESET_PURE, L"霓虹流体（纸飞机虹彩）");
+    AppendMenuW(themeMenu, MF_STRING | (activePreset == ThemePreset::Obsidian ? MF_CHECKED : 0),
+                CMD_PRESET_OBSIDIAN, L"墨曜高反差（浅色办公）");
+    AppendMenuW(themeMenu, MF_STRING | (activePreset == ThemePreset::Invert ? MF_CHECKED : 0),
+                CMD_PRESET_INVERT, L"黑白自适应（深浅通吃）");
     AppendMenuW(themeMenu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(themeMenu, MF_STRING | (cfg.preset == ThemePreset::Custom ? MF_CHECKED : 0),
-                CMD_PRESET_CUSTOM, L"自定义 HEX 配色 (config.json)");
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(themeMenu), L"颜色主题");
+    AppendMenuW(themeMenu, MF_STRING | (activePreset == ThemePreset::Custom ? MF_CHECKED : 0),
+                CMD_PRESET_CUSTOM, L"自定义配置");
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(themeMenu), L"快捷预设");
 
     HMENU styleMenu = CreatePopupMenu();
     AppendMenuW(styleMenu, MF_STRING | (cfg.cursorStyle == CursorStyle::Skydive ? MF_CHECKED : 0),
@@ -243,6 +244,13 @@ void TrayUI::ShowContextMenu(
                 CMD_TRAIL_FLUID, L"流体虹彩涡流");
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(trailMenu), L"拖尾样式");
 
+    HMENU morphMenu = CreatePopupMenu();
+    AppendMenuW(morphMenu, MF_STRING | (cfg.morphAnimation == MorphAnimStyle::Grow ? MF_CHECKED : 0),
+                CMD_MORPH_GROW, L"顺势收展（保持形状，默认）");
+    AppendMenuW(morphMenu, MF_STRING | (cfg.morphAnimation == MorphAnimStyle::Spin ? MF_CHECKED : 0),
+                CMD_MORPH_SPIN, L"弧线旋正（经典旋转）");
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(morphMenu), L"变形动画");
+
     HMENU hideMenu = CreatePopupMenu();
     bool ahOff = (cfg.autoHideDelaySec < 0.5f);
     bool ah2   = (cfg.autoHideDelaySec >= 0.5f && cfg.autoHideDelaySec < 3.5f);
@@ -265,10 +273,12 @@ void TrayUI::ShowContextMenu(
 
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
+    AppendMenuW(menu, MF_STRING | (cfg.hardwareCursorMode ? MF_CHECKED : 0),
+                CMD_TOGGLE_HARDWARE_CURSOR, L"全程 0 延迟硬件指针（仅拖尾）");
+    AppendMenuW(menu, MF_STRING | (cfg.autoHardwareCursorInRemote ? MF_CHECKED : 0),
+                CMD_TOGGLE_AUTO_REMOTE_HW, L"远程自动 0 延迟（Parsec/RDP）");
     AppendMenuW(menu, MF_STRING | (cfg.physicsMotionBlur ? MF_CHECKED : 0),
                 CMD_TOGGLE_PHYSICS_BLUR, L"物理运动模糊拖尾（按帧位移）");
-    AppendMenuW(menu, MF_STRING | (cfg.keepArrowOrientation ? MF_CHECKED : 0),
-                CMD_TOGGLE_KEEP_ORIENT, L"变形时保持箭头朝向（不旋转）");
     AppendMenuW(menu, MF_STRING | (cfg.shakeToLocate ? MF_CHECKED : 0),
                 CMD_TOGGLE_SHAKE_LOCATE, L"晃动鼠标放大定位");
     AppendMenuW(menu, MF_STRING | (cfg.excludeFromCapture ? MF_CHECKED : 0),

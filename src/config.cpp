@@ -157,14 +157,26 @@ bool GetFileLastWriteTime(const std::wstring& path, FILETIME& ft) {
 
 const wchar_t* PresetDisplayName(ThemePreset preset) {
     switch (preset) {
-    case ThemePreset::Mist:     return L"极简雾白 (视频风格)";
-    case ThemePreset::Skydive:  return L"Skydive 冰蓝清透";
-    case ThemePreset::Obsidian: return L"墨曜暗灰 (高对比)";
-    case ThemePreset::Pure:     return L"极轻幽影 (深色专注)";
-    case ThemePreset::Invert:   return L"黑白反差 (全背景自适应)";
-    case ThemePreset::Custom:   return L"自定义配色 (HEX)";
+    case ThemePreset::Mist:     return L"极简雾银";
+    case ThemePreset::Skydive:  return L"冰蓝流光";
+    case ThemePreset::Pure:     return L"霓虹流体";
+    case ThemePreset::Obsidian: return L"墨曜高反差";
+    case ThemePreset::Invert:   return L"黑白自适应";
+    case ThemePreset::Custom:   return L"自定义";
     }
-    return L"极简雾白";
+    return L"极简雾银";
+}
+
+const wchar_t* PresetShortSubtitle(ThemePreset preset) {
+    switch (preset) {
+    case ThemePreset::Mist:     return L"素净彗星";
+    case ThemePreset::Skydive:  return L"全特效流光";
+    case ThemePreset::Pure:     return L"纸飞机虹彩";
+    case ThemePreset::Obsidian: return L"浅色办公";
+    case ThemePreset::Invert:   return L"深浅通吃";
+    case ThemePreset::Custom:   return L"手动配置";
+    }
+    return L"手动配置";
 }
 
 std::string PresetKeyName(ThemePreset preset) {
@@ -172,7 +184,7 @@ std::string PresetKeyName(ThemePreset preset) {
     case ThemePreset::Mist:     return "mist";
     case ThemePreset::Skydive:  return "skydive";
     case ThemePreset::Obsidian: return "obsidian";
-    case ThemePreset::Pure:     return "pure";
+    case ThemePreset::Pure:     return "fluid";
     case ThemePreset::Invert:   return "invert";
     case ThemePreset::Custom:   return "custom";
     }
@@ -183,7 +195,7 @@ ThemePreset ParsePresetKey(const std::string& key) {
     std::string k = ToLower(Trim(key));
     if (k == "skydive") return ThemePreset::Skydive;
     if (k == "obsidian") return ThemePreset::Obsidian;
-    if (k == "pure") return ThemePreset::Pure;
+    if (k == "pure" || k == "fluid" || k == "neon") return ThemePreset::Pure;
     if (k == "invert" || k == "adaptive") return ThemePreset::Invert;
     if (k == "custom") return ThemePreset::Custom;
     return ThemePreset::Mist;
@@ -251,6 +263,28 @@ TrailStyle ParseTrailStyleKey(const std::string& key) {
     return TrailStyle::Comet;
 }
 
+const wchar_t* MorphAnimStyleDisplayName(MorphAnimStyle style) {
+    switch (style) {
+    case MorphAnimStyle::Grow: return L"顺势收展（保持形状）";
+    case MorphAnimStyle::Spin: return L"弧线旋正（经典旋转）";
+    }
+    return L"顺势收展（保持形状）";
+}
+
+std::string MorphAnimStyleKeyName(MorphAnimStyle style) {
+    switch (style) {
+    case MorphAnimStyle::Grow: return "grow";
+    case MorphAnimStyle::Spin: return "spin";
+    }
+    return "grow";
+}
+
+MorphAnimStyle ParseMorphAnimStyleKey(const std::string& key) {
+    std::string k = ToLower(Trim(key));
+    if (k == "spin" || k == "rotate" || k == "classic") return MorphAnimStyle::Spin;
+    return MorphAnimStyle::Grow;
+}
+
 ThemeColors AppConfig::ResolveTheme() const {
     ThemeColors t{};
     switch (preset) {
@@ -285,19 +319,20 @@ ThemeColors AppConfig::ResolveTheme() const {
         break;
 
     case ThemePreset::Pure:
-        t.arrowFill   = { 0.82f, 0.84f, 0.88f, std::min(arrowOpacity, 0.82f) };
-        t.arrowRim    = { 0.98f, 0.99f, 1.00f, 0.28f };
-        t.arrowShadow = { 0.02f, 0.03f, 0.05f, 0.22f };
-        t.trailCore   = { 0.76f, 0.79f, 0.84f, 1.0f };
-        t.trailEdge   = { 0.08f, 0.10f, 0.14f, 0.10f };
-        t.trailAlphaScale = 0.62f;
-        t.glowBoost = glowStrength * 0.45f;
+        // Vibrant neon-violet & cyan iridescent preset (used with Fluid trail & PaperPlane)
+        t.arrowFill   = { 0.96f, 0.95f, 1.00f, arrowOpacity };
+        t.arrowRim    = { 0.49f, 0.36f, 1.00f, 0.86f };
+        t.arrowShadow = { 0.38f, 0.24f, 0.92f, 0.44f };
+        t.trailCore   = { 0.40f, 0.91f, 0.98f, 1.0f };
+        t.trailEdge   = { 0.49f, 0.36f, 1.00f, 0.56f };
+        t.trailAlphaScale = 1.25f;
+        t.glowBoost = std::max(glowStrength, 0.48f);
         break;
 
     case ThemePreset::Invert:
         // Dual-polarity frosted high-contrast palette: crisp dark translucent fill + pure white rim
         // + dark outer shadow + luminous core / dark edge trail, legible on both pure #000 and #FFF.
-        t.arrowFill   = { 0.19f, 0.22f, 0.28f, std::min(0.84f, arrowOpacity) };
+        t.arrowFill   = { 0.18f, 0.21f, 0.27f, std::min(0.86f, arrowOpacity) };
         t.arrowRim    = { 1.00f, 1.00f, 1.00f, 0.98f };
         t.arrowShadow = { 0.02f, 0.02f, 0.04f, 0.56f };
         t.trailCore   = { 0.92f, 0.95f, 1.00f, 1.0f };
@@ -307,8 +342,8 @@ ThemeColors AppConfig::ResolveTheme() const {
         break;
 
     case ThemePreset::Custom: {
-        float cr = 0.86f, cg = 0.89f, cb = 0.94f;
-        float ar = 0.49f, ag = 0.78f, ab = 1.00f;
+        float cr = 0.89f, cg = 0.91f, cb = 0.95f;
+        float ar = 0.28f, ag = 0.64f, ab = 0.98f;
         ParseHexRGB(customColorHex, cr, cg, cb);
         ParseHexRGB(customAccentHex, ar, ag, ab);
 
@@ -319,22 +354,53 @@ ThemeColors AppConfig::ResolveTheme() const {
             ParseHexRGB(customTrailHex, tr, tg, tb);
         }
 
-        float fillLuma = 0.2126f * cr + 0.7152f * cg + 0.0722f * cb;
-        float rimR = ar, rimG = ag, rimB = ab, rimA = 0.80f;
-        if (fillLuma < 0.25f) {
-            rimR = std::max(ar, 0.85f);
-            rimG = std::max(ag, 0.85f);
-            rimB = std::max(ab, 0.85f);
-            rimA = 0.88f;
-        }
+        const float fillLuma   = 0.2126f * cr + 0.7152f * cg + 0.0722f * cb;
+        const float accentLuma = 0.2126f * ar + 0.7152f * ag + 0.0722f * ab;
+        const float trailLuma  = 0.2126f * tr + 0.7152f * tg + 0.0722f * tb;
 
-        t.arrowFill   = { cr, cg, cb, arrowOpacity };
-        t.arrowRim    = { rimR, rimG, rimB, rimA };
-        t.arrowShadow = { ar * 0.45f, ag * 0.45f, ab * 0.45f, 0.38f };
-        t.trailCore   = { tr, tg, tb, 1.0f };
-        t.trailEdge   = { ar, ag, ab, 0.48f };
-        t.trailAlphaScale = 1.20f;
-        t.glowBoost = std::max(glowStrength, 0.35f);
+        if (fillLuma < 0.30f && accentLuma > 0.88f && trailLuma > 0.75f) {
+            // Dual-polarity contrast continuity (e.g. customized starting from Invert preset)
+            t.arrowFill   = { cr, cg, cb, std::min(0.86f, arrowOpacity) };
+            t.arrowRim    = { ar, ag, ab, 0.98f };
+            t.arrowShadow = { 0.02f, 0.02f, 0.04f, 0.56f };
+            t.trailCore   = { tr, tg, tb, 1.0f };
+            t.trailEdge   = { 0.08f, 0.10f, 0.15f, 0.62f };
+            t.trailAlphaScale = 1.12f;
+            t.glowBoost = std::max(glowStrength, 0.28f);
+        } else if (fillLuma < 0.25f && accentLuma > 0.85f) {
+            // Dark-ink high-contrast continuity (e.g. customized starting from Obsidian preset)
+            t.arrowFill   = { cr, cg, cb, std::min(1.0f, arrowOpacity + 0.05f) };
+            t.arrowRim    = { ar, ag, ab, 0.97f };
+            t.arrowShadow = { 0.02f, 0.03f, 0.06f, 0.36f };
+            t.trailCore   = { tr, tg, tb, 1.0f };
+            t.trailEdge   = { ar, ag, ab, 0.42f };
+            t.trailAlphaScale = 1.15f;
+            t.glowBoost = glowStrength * 0.65f;
+        } else if (fillLuma > 0.75f && accentLuma < 0.45f) {
+            // Frosted mist continuity (e.g. customized starting from Mist preset)
+            t.arrowFill   = { cr, cg, cb, arrowOpacity };
+            t.arrowRim    = { ar, ag, ab, 0.58f };
+            t.arrowShadow = { 0.04f, 0.05f, 0.08f, 0.32f };
+            t.trailCore   = { tr, tg, tb, 1.0f };
+            t.trailEdge   = { ar * 0.6f, ag * 0.6f, ab * 0.6f, 0.24f };
+            t.trailAlphaScale = 1.0f;
+            t.glowBoost = glowStrength;
+        } else {
+            float rimR = ar, rimG = ag, rimB = ab, rimA = 0.82f;
+            if (fillLuma < 0.25f) {
+                rimR = std::max(ar, 0.85f);
+                rimG = std::max(ag, 0.85f);
+                rimB = std::max(ab, 0.85f);
+                rimA = 0.88f;
+            }
+            t.arrowFill   = { cr, cg, cb, arrowOpacity };
+            t.arrowRim    = { rimR, rimG, rimB, rimA };
+            t.arrowShadow = { ar * 0.45f, ag * 0.45f, ab * 0.45f, 0.38f };
+            t.trailCore   = { tr, tg, tb, 1.0f };
+            t.trailEdge   = { ar, ag, ab, 0.48f };
+            t.trailAlphaScale = 1.20f;
+            t.glowBoost = std::max(glowStrength, 0.32f);
+        }
         break;
     }
     }
@@ -353,6 +419,219 @@ ThemeColors AppConfig::ResolveTheme() const {
     }
 
     return t;
+}
+
+namespace {
+
+bool SameHex(const std::string& a, const std::string& b) {
+    float ar = 0, ag = 0, ab = 0, br = 0, bg = 0, bb = 0;
+    if (!ParseHexRGB(a, ar, ag, ab) || !ParseHexRGB(b, br, bg, bb)) {
+        return ToLower(Trim(a)) == ToLower(Trim(b));
+    }
+    return std::abs(ar - br) < 0.015f && std::abs(ag - bg) < 0.015f && std::abs(ab - bb) < 0.015f;
+}
+
+bool NearF(float a, float b, float eps = 0.55f) {
+    return std::abs(a - b) <= eps;
+}
+
+AppConfig MakePresetTemplate(ThemePreset p) {
+    AppConfig t{};
+    t.preset = p;
+    switch (p) {
+    case ThemePreset::Mist:
+        t.cursorStyle      = CursorStyle::Skydive;
+        t.trailStyle       = TrailStyle::Comet;
+        t.morphAnimation   = MorphAnimStyle::Grow;
+        t.speedColors      = false;
+        t.slashEffect      = false;
+        t.sparkParticles   = false;
+        t.physicsMotionBlur = false;
+        t.clickPulse       = true;
+        t.arrowSize        = 22.0f;
+        t.trailWidth       = 10.5f;
+        t.trailDurationMs  = 175.0f;
+        t.trailOpacity     = 0.42f;
+        t.glowStrength     = 0.16f;
+        t.morphStartSpeed  = 240.0f;
+        t.morphInMs        = 75.0f;
+        t.morphOutMs       = 135.0f;
+        t.maxTrailNodes    = 48;
+        t.customColorHex   = "#E3E8F2";
+        t.customAccentHex  = "#4B5568";
+        t.customTrailHex   = "#A8B2C2";
+        break;
+
+    case ThemePreset::Skydive:
+        t.cursorStyle      = CursorStyle::Skydive;
+        t.trailStyle       = TrailStyle::Comet;
+        t.morphAnimation   = MorphAnimStyle::Grow;
+        t.speedColors      = true;
+        t.slashEffect      = true;
+        t.sparkParticles   = true;
+        t.physicsMotionBlur = false;
+        t.clickPulse       = true;
+        t.arrowSize        = 22.0f;
+        t.trailWidth       = 11.0f;
+        t.trailDurationMs  = 185.0f;
+        t.trailOpacity     = 0.48f;
+        t.glowStrength     = 0.42f;
+        t.morphStartSpeed  = 220.0f;
+        t.morphInMs        = 70.0f;
+        t.morphOutMs       = 135.0f;
+        t.maxTrailNodes    = 64;
+        t.customColorHex   = "#F2FAFF";
+        t.customAccentHex  = "#47A3FA";
+        t.customTrailHex   = "#B8E3FF";
+        break;
+
+    case ThemePreset::Pure:
+        t.cursorStyle      = CursorStyle::PaperPlane;
+        t.trailStyle       = TrailStyle::Fluid;
+        t.morphAnimation   = MorphAnimStyle::Spin;
+        t.speedColors      = true;
+        t.slashEffect      = true;
+        t.sparkParticles   = true;
+        t.physicsMotionBlur = false;
+        t.clickPulse       = true;
+        t.arrowSize        = 24.0f;
+        t.trailWidth       = 13.0f;
+        t.trailDurationMs  = 210.0f;
+        t.trailOpacity     = 0.56f;
+        t.glowStrength     = 0.50f;
+        t.morphStartSpeed  = 200.0f;
+        t.morphInMs        = 65.0f;
+        t.morphOutMs       = 145.0f;
+        t.maxTrailNodes    = 80;
+        t.customColorHex   = "#F5F3FF";
+        t.customAccentHex  = "#7C5CFF";
+        t.customTrailHex   = "#67E8F9";
+        break;
+
+    case ThemePreset::Obsidian:
+        t.cursorStyle      = CursorStyle::Classic;
+        t.trailStyle       = TrailStyle::Minimal;
+        t.morphAnimation   = MorphAnimStyle::Grow;
+        t.speedColors      = false;
+        t.slashEffect      = false;
+        t.sparkParticles   = false;
+        t.physicsMotionBlur = false;
+        t.clickPulse       = true;
+        t.arrowSize        = 22.0f;
+        t.trailWidth       = 8.0f;
+        t.trailDurationMs  = 145.0f;
+        t.trailOpacity     = 0.46f;
+        t.glowStrength     = 0.14f;
+        t.morphStartSpeed  = 260.0f;
+        t.morphInMs        = 70.0f;
+        t.morphOutMs       = 125.0f;
+        t.maxTrailNodes    = 48;
+        t.customColorHex   = "#1E222B";
+        t.customAccentHex  = "#FFFFFF";
+        t.customTrailHex   = "#3D4454";
+        break;
+
+    case ThemePreset::Invert:
+        t.cursorStyle      = CursorStyle::Skydive;
+        t.trailStyle       = TrailStyle::Comet;
+        t.morphAnimation   = MorphAnimStyle::Grow;
+        t.speedColors      = true;
+        t.slashEffect      = false;
+        t.sparkParticles   = false;
+        t.physicsMotionBlur = false;
+        t.clickPulse       = true;
+        t.arrowSize        = 22.0f;
+        t.trailWidth       = 10.5f;
+        t.trailDurationMs  = 170.0f;
+        t.trailOpacity     = 0.48f;
+        t.glowStrength     = 0.30f;
+        t.morphStartSpeed  = 240.0f;
+        t.morphInMs        = 75.0f;
+        t.morphOutMs       = 135.0f;
+        t.maxTrailNodes    = 48;
+        t.customColorHex   = "#2E3545";
+        t.customAccentHex  = "#FFFFFF";
+        t.customTrailHex   = "#EBF2FF";
+        break;
+
+    case ThemePreset::Custom:
+        break;
+    }
+    return t;
+}
+
+bool MatchesPresetTemplate(const AppConfig& cfg, ThemePreset p) {
+    const AppConfig ref = MakePresetTemplate(p);
+    return cfg.cursorStyle == ref.cursorStyle &&
+           cfg.trailStyle == ref.trailStyle &&
+           cfg.morphAnimation == ref.morphAnimation &&
+           cfg.speedColors == ref.speedColors &&
+           cfg.slashEffect == ref.slashEffect &&
+           cfg.sparkParticles == ref.sparkParticles &&
+           cfg.physicsMotionBlur == ref.physicsMotionBlur &&
+           cfg.clickPulse == ref.clickPulse &&
+           NearF(cfg.arrowSize, ref.arrowSize, 0.4f) &&
+           NearF(cfg.trailWidth, ref.trailWidth, 0.55f) &&
+           NearF(cfg.trailDurationMs, ref.trailDurationMs, 3.0f) &&
+           NearF(cfg.trailOpacity, ref.trailOpacity, 0.015f) &&
+           NearF(cfg.morphStartSpeed, ref.morphStartSpeed, 6.0f) &&
+           NearF(cfg.morphInMs, ref.morphInMs, 3.0f) &&
+           NearF(cfg.morphOutMs, ref.morphOutMs, 3.0f) &&
+           cfg.maxTrailNodes == ref.maxTrailNodes &&
+           SameHex(cfg.customColorHex, ref.customColorHex) &&
+           SameHex(cfg.customAccentHex, ref.customAccentHex) &&
+           SameHex(cfg.customTrailHex, ref.customTrailHex);
+}
+
+} // namespace
+
+void AppConfig::ApplyPreset(ThemePreset p) {
+    if (p == ThemePreset::Custom) {
+        preset = ThemePreset::Custom;
+        return;
+    }
+    const AppConfig ref = MakePresetTemplate(p);
+    preset            = p;
+    cursorStyle       = ref.cursorStyle;
+    trailStyle        = ref.trailStyle;
+    morphAnimation    = ref.morphAnimation;
+    speedColors       = ref.speedColors;
+    slashEffect       = ref.slashEffect;
+    sparkParticles    = ref.sparkParticles;
+    physicsMotionBlur = ref.physicsMotionBlur;
+    clickPulse        = ref.clickPulse;
+    arrowSize         = ref.arrowSize;
+    trailWidth        = ref.trailWidth;
+    trailDurationMs   = ref.trailDurationMs;
+    trailOpacity      = ref.trailOpacity;
+    glowStrength      = ref.glowStrength;
+    morphStartSpeed   = ref.morphStartSpeed;
+    morphInMs         = ref.morphInMs;
+    morphOutMs        = ref.morphOutMs;
+    maxTrailNodes     = ref.maxTrailNodes;
+    customColorHex    = ref.customColorHex;
+    customAccentHex   = ref.customAccentHex;
+    customTrailHex    = ref.customTrailHex;
+}
+
+ThemePreset AppConfig::DetectMatchingPreset() const {
+    static constexpr ThemePreset kBuiltins[] = {
+        ThemePreset::Skydive,
+        ThemePreset::Mist,
+        ThemePreset::Pure,
+        ThemePreset::Obsidian,
+        ThemePreset::Invert
+    };
+    for (ThemePreset p : kBuiltins) {
+        if (MatchesPresetTemplate(*this, p)) {
+            return p;
+        }
+    }
+    return ThemePreset::Custom;
+}
+
+void AppConfig::SyncPresetFromValues() {
+    preset = DetectMatchingPreset();
 }
 
 ConfigManager::ConfigManager(const std::wstring& path) : path_(path) {}
@@ -388,6 +667,17 @@ bool ConfigManager::Load() {
     if (ExtractJsonString(content, "trailStyle", sVal)) {
         config_.trailStyle = ParseTrailStyleKey(sVal);
     }
+    if (ExtractJsonString(content, "morphAnimation", sVal) ||
+        ExtractJsonString(content, "recoveryStyle", sVal)) {
+        config_.morphAnimation = ParseMorphAnimStyleKey(sVal);
+    } else {
+        bool legacyKeepOrient = false;
+        if (ExtractJsonBool(content, "keepArrowOrientation", legacyKeepOrient)) {
+            config_.morphAnimation = legacyKeepOrient ? MorphAnimStyle::Grow : MorphAnimStyle::Spin;
+        } else {
+            config_.morphAnimation = MorphAnimStyle::Grow;
+        }
+    }
     ExtractJsonFloat(content, "arrowSize", config_.arrowSize);
     ExtractJsonFloat(content, "trailWidth", config_.trailWidth);
     ExtractJsonFloat(content, "trailDurationMs", config_.trailDurationMs);
@@ -401,10 +691,14 @@ bool ConfigManager::Load() {
     ExtractJsonFloat(content, "morphOutMs", config_.morphOutMs);
     ExtractJsonBool(content, "pauseInFullscreen", config_.pauseInFullscreen);
     ExtractJsonBool(content, "clickPulse", config_.clickPulse);
-    ExtractJsonBool(content, "keepArrowOrientation", config_.keepArrowOrientation);
     ExtractJsonBool(content, "physicsMotionBlur", config_.physicsMotionBlur);
     ExtractJsonBool(content, "shakeToLocate", config_.shakeToLocate);
+    ExtractJsonBool(content, "cpuRendering", config_.cpuRendering);
+    ExtractJsonBool(content, "gpuAcceleration", config_.gpuAcceleration);
     ExtractJsonBool(content, "excludeFromCapture", config_.excludeFromCapture);
+    ExtractJsonBool(content, "hardwareCursorMode", config_.hardwareCursorMode);
+    ExtractJsonBool(content, "autoHardwareCursorInRemote", config_.autoHardwareCursorInRemote);
+    ExtractJsonFloat(content, "remoteCursorScale", config_.remoteCursorScale);
     ExtractJsonBool(content, "enableHotkeys", config_.enableHotkeys);
     ExtractJsonString(content, "toggleHotkey", config_.toggleHotkey);
     ExtractJsonString(content, "settingsHotkey", config_.settingsHotkey);
@@ -414,9 +708,16 @@ bool ConfigManager::Load() {
     ExtractJsonFloat(content, "autoHideDelaySec", config_.autoHideDelaySec);
     ExtractJsonInt(content, "maxTrailNodes", config_.maxTrailNodes);
     ExtractJsonStringArray(content, "disabledProcesses", config_.disabledProcesses);
-    ExtractJsonString(content, "customColor", config_.customColorHex);
-    ExtractJsonString(content, "customAccent", config_.customAccentHex);
-    ExtractJsonString(content, "customTrailColor", config_.customTrailHex);
+
+    const bool hasCustomColor = ExtractJsonString(content, "customColor", config_.customColorHex);
+    const bool hasCustomAccent = ExtractJsonString(content, "customAccent", config_.customAccentHex);
+    const bool hasCustomTrail = ExtractJsonString(content, "customTrailColor", config_.customTrailHex);
+    if (config_.preset != ThemePreset::Custom && (!hasCustomColor || !hasCustomAccent || !hasCustomTrail || config_.customTrailHex.empty())) {
+        const AppConfig tpl = MakePresetTemplate(config_.preset);
+        if (!hasCustomColor) config_.customColorHex = tpl.customColorHex;
+        if (!hasCustomAccent) config_.customAccentHex = tpl.customAccentHex;
+        if (!hasCustomTrail || config_.customTrailHex.empty()) config_.customTrailHex = tpl.customTrailHex;
+    }
 
     // Always-on core fusion & directional recovery behaviors (options removed from UI per v1.5)
     config_.hideSystemArrow = true;
@@ -428,6 +729,7 @@ bool ConfigManager::Load() {
 }
 
 void ConfigManager::ClampConfig(AppConfig& cfg) {
+    if (!cfg.gpuAcceleration) cfg.cpuRendering = true;
     cfg.arrowSize        = std::clamp(cfg.arrowSize, 12.0f, 56.0f);
     cfg.trailWidth       = std::clamp(cfg.trailWidth, 3.0f, 32.0f);
     cfg.trailDurationMs  = std::clamp(cfg.trailDurationMs, 60.0f, 600.0f);
@@ -440,6 +742,7 @@ void ConfigManager::ClampConfig(AppConfig& cfg) {
     cfg.glowStrength     = std::clamp(cfg.glowStrength, 0.0f, 1.0f);
     cfg.autoHideDelaySec = std::clamp(cfg.autoHideDelaySec, 0.0f, 300.0f);
     cfg.maxTrailNodes    = std::clamp(cfg.maxTrailNodes, 12, 128);
+    cfg.remoteCursorScale = std::clamp(cfg.remoteCursorScale, 0.20f, 2.50f);
     cfg.hideSystemArrow = true;
     cfg.directionalRecovery = true;
 }
@@ -507,6 +810,7 @@ bool ConfigManager::Save() const {
     ofs << "  \"preset\": \"" << PresetKeyName(config_.preset) << "\",\n";
     ofs << "  \"cursorStyle\": \"" << CursorStyleKeyName(config_.cursorStyle) << "\",\n";
     ofs << "  \"trailStyle\": \"" << TrailStyleKeyName(config_.trailStyle) << "\",\n";
+    ofs << "  \"morphAnimation\": \"" << MorphAnimStyleKeyName(config_.morphAnimation) << "\",\n";
     ofs << "  \"arrowSize\": " << config_.arrowSize << ",\n";
     ofs << "  \"trailWidth\": " << config_.trailWidth << ",\n";
     ofs << "  \"trailDurationMs\": " << config_.trailDurationMs << ",\n";
@@ -520,10 +824,14 @@ bool ConfigManager::Save() const {
     ofs << "  \"morphOutMs\": " << config_.morphOutMs << ",\n";
     ofs << "  \"pauseInFullscreen\": " << (config_.pauseInFullscreen ? "true" : "false") << ",\n";
     ofs << "  \"clickPulse\": " << (config_.clickPulse ? "true" : "false") << ",\n";
-    ofs << "  \"keepArrowOrientation\": " << (config_.keepArrowOrientation ? "true" : "false") << ",\n";
     ofs << "  \"physicsMotionBlur\": " << (config_.physicsMotionBlur ? "true" : "false") << ",\n";
     ofs << "  \"shakeToLocate\": " << (config_.shakeToLocate ? "true" : "false") << ",\n";
+    ofs << "  \"cpuRendering\": " << (config_.cpuRendering ? "true" : "false") << ",\n";
+    ofs << "  \"gpuAcceleration\": " << (config_.gpuAcceleration ? "true" : "false") << ",\n";
     ofs << "  \"excludeFromCapture\": " << (config_.excludeFromCapture ? "true" : "false") << ",\n";
+    ofs << "  \"hardwareCursorMode\": " << (config_.hardwareCursorMode ? "true" : "false") << ",\n";
+    ofs << "  \"autoHardwareCursorInRemote\": " << (config_.autoHardwareCursorInRemote ? "true" : "false") << ",\n";
+    ofs << "  \"remoteCursorScale\": " << config_.remoteCursorScale << ",\n";
     ofs << "  \"enableHotkeys\": " << (config_.enableHotkeys ? "true" : "false") << ",\n";
     ofs << "  \"toggleHotkey\": \"" << config_.toggleHotkey << "\",\n";
     ofs << "  \"settingsHotkey\": \"" << config_.settingsHotkey << "\",\n";
@@ -549,27 +857,39 @@ bool ConfigManager::PollHotReload() {
     FILETIME ft{};
     if (!GetFileLastWriteTime(path_, ft)) return false;
     if (!hasWriteTime_ || CompareFileTime(&ft, &lastWriteTime_) != 0) {
-        lastWriteTime_ = ft;
-        hasWriteTime_ = true;
-        return Load();
+        if (Load()) {
+            lastWriteTime_ = ft;
+            hasWriteTime_ = true;
+            return true;
+        }
     }
     return false;
 }
 
 void ConfigManager::SetPreset(ThemePreset preset) {
-    config_.preset = preset;
+    config_.ApplyPreset(preset);
+    ClampConfig(config_);
     Save();
     TouchWriteTime();
 }
 
 void ConfigManager::SetCursorStyle(CursorStyle style) {
     config_.cursorStyle = style;
+    config_.SyncPresetFromValues();
     Save();
     TouchWriteTime();
 }
 
 void ConfigManager::SetTrailStyle(TrailStyle style) {
     config_.trailStyle = style;
+    config_.SyncPresetFromValues();
+    Save();
+    TouchWriteTime();
+}
+
+void ConfigManager::SetMorphAnimation(MorphAnimStyle style) {
+    config_.morphAnimation = style;
+    config_.SyncPresetFromValues();
     Save();
     TouchWriteTime();
 }
@@ -591,6 +911,8 @@ void ConfigManager::UpdateConfig(const AppConfig& cfg, bool saveToDisk) {
 
 void ConfigManager::ResetToDefaults() {
     config_ = AppConfig{};
+    config_.ApplyPreset(ThemePreset::Skydive);
+    ClampConfig(config_);
     Save();
     TouchWriteTime();
 }

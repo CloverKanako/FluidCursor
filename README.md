@@ -6,15 +6,15 @@
 
 轻量、极致丝滑的 Windows 动态变形指针与流光拖尾桌面工具 — **快速移动时箭头顺滑融进流线拖尾，停下来再自然舒展恢复为箭头**。
 
-A lightweight, GPU-accelerated Windows desktop cursor overlay built with native **C++23 + Direct3D 11 + DirectComposition + HLSL 2D SDF**. Your rounded dart pointer seamlessly melts into a sleek tapered comet trail during fast motion and smoothly blooms back into a crisp arrow when you stop.
+A lightweight Windows cursor overlay built with **C++23 and 2D signed distance fields**. The pointer melts into a tapered trail during fast motion and smoothly returns to its resting shape when you stop. CPU tile rendering and optional Direct3D 11 compute acceleration work together on the same frame.
 
 ![FluidCursor Morph & Theme Preview](preview.png)
 
-> 预览图由内置 GPU 着色器在 4K 150% DPI 下直接渲染生成：依次展示 **极简雾白 × Skydive 圆角箭头 × 彗星流光**、**冰蓝清透 × 经典带柄箭头 × 霓虹丝带**、**自定义 HEX 霓虹粉 × osu! 圆环准星 × 光点尾迹**、**墨曜暗灰 × 极简光点** 以及 **流体虹彩涡流** 的速度变形全过程。
+> 离线预览依次展示 **极简雾白 × Skydive 圆角箭头 × 彗星流光**、**冰蓝清透 × 经典带柄箭头 × 霓虹丝带**、**自定义 HEX 霓虹粉 × osu! 圆环准星 × 光点尾迹**、**墨曜暗灰 × 极简光点** 以及 **流体虹彩涡流** 的速度变形全过程。
 
 ![FluidCursor Multi-Shape & Custom Style Showcase](shapes_preview.png)
 
-> 11 种系统指针与两种抓手的 GPU 实渲预览：第 3 行展示输入法/文字竖线（I-Beam）快速移动时平滑收拢融入拖尾，第 4 行展示浏览器/应用抓手从张手到握拳的连续形变。
+> 第 3 行展示文字竖线（I-Beam）快速移动时平滑收拢融入拖尾，第 4 行展示浏览器和应用中的抓手从张手到握拳的连续形变。
 
 ---
 
@@ -26,18 +26,18 @@ A lightweight, GPU-accelerated Windows desktop cursor overlay built with native 
   - **跨形态丝滑过渡**：不同形态切换时在 2D 距离场中连续液态形变（带 145ms 三次缓动与中途折返无跳变倒带）；窗口边缘滑向四角时，双向拉伸箭头直接沿最短角顺滑旋转对准。
   - **斜边质心液态变形 & 零微移晃动**：低速或轻微左右瞄准时箭头绝对锁定默认倾角、零尾迹不晃眼；高速甩动时箭头前端与底座同步向**斜边视觉质心**收拢融进拖尾，停下按顺/逆时针弧线自然旋正。
   - **两种拖尾物理引擎 + 最高 128 节点向心样条**：默认采用速度驱动平滑拖尾，也可在设置中一键切换 **物理运动模糊拖尾**（按帧间位移与帧间隔物理映射拖尾长度）；轨迹升级为 **向心 Catmull-Rom 样条（最高 128 节点）**，彻底消除大幅快甩时的段落感。
-- **原生图形设置面板、深度自定义、隐藏托盘与静止自动隐藏**：
-  - **纯图形预览按钮设置面板**：双击托盘或按 `Ctrl + Alt + S` 打开设置面板，**颜色主题（6 种）、指针样式（5 种）、拖尾风格（5 种）全部改为纯矢量可视化预览按钮**，所见即所得点击即切，告别繁琐下拉菜单；内置实时滑块、自定义 HEX 调色盘、版本号显示与一键检查更新。
-  - **6 种颜色主题**：`mist`（极简雾白）、`skydive`（冰蓝清透）、`obsidian`（墨曜暗灰，高对比描边强化）、`pure`（极轻幽影）、`invert`（黑白双极高反差自适应，黑底白底均清晰可见）与 `custom`（自定义 HEX 配色）。
-  - **5 种指针样式**：`skydive`（圆角无柄箭头）、`classic`（经典带柄锐角箭头）、`osu`（osu! 风格圆环准星）、`dot`（极简悬浮光点）、`paperplane`（极简折纸飞机）。
-  - **变形朝向自由切换**：默认保留随移动方向偏转与顺/逆时针弧线回正动效；同时支持在设置中一键开启 **「变形时保持箭头朝向（不旋转）」**，收拢与展开全程保持左上倾角、减少视觉晃动，拖尾仍跟随实际轨迹。
+- **现代 Fluent 设置面板、游戏画质式预设与深度自定义**：
+  - **现代 Win11 Fluent 左侧导航面板**：自动适配系统深浅色模式，分为「外观预设 / 手感微调 / 引擎与系统」三页，内置实时 SDF 渲染图形预览卡片（指针与拖尾预览与桌面实际渲染 100% 一致）、自定义现代滑块与胶囊开关。
+  - **5 套完整视觉预设 + 自动「自定义」联动**：内置 `冰蓝流光`、`极简雾银`、`霓虹流体`、`墨曜高反差`、`黑白自适应` 5 套完整视觉/手感预设（一键同步配色、指针、拖尾、动画与特效）；修改下方任意视觉或手感参数时自动切入 `自定义` 并完整保留当前配色，像游戏画质设置一样直观透明。
+  - **5 种指针样式**：`skydive`（圆角无柄箭头）、`classic`（经典带柄锐角箭头）、`osu`（osu! 风格圆环准星）、`dot`（极简悬浮光点）、`paperplane`（双色折纸飞机，带中心折痕与 W 型尾翼）。
+  - **37 种系统与应用光标形态 + 0 延迟硬件指针**：完整适配标准箭头、小手、I-Beam、四向缩放、抓手/握拳、浏览器中键滚轮平移、缩放镜、表格与角标等 37 种形态；支持全程 0ms 硬件指针及 Parsec/RDP 远程自动 0 延迟切换。
   - **5 种拖尾风格 + 3 项高速特效**：`comet`（液态彗星流光）、`neon`（霓虹辉光丝带）、`beads`（osu! 光点尾迹）、`minimal`（极细轻盈丝线）、`fluid`（流体虹彩涡流），支持独立开关 **速度分级配色 / 空间斩击 / 火花粒子**。
   - **晃动鼠标放大定位 + 截图自动隐藏 + 快捷键可开关自定义**：支持 macOS 风格的快速晃动放大定位、一键在截屏/录屏中隐藏指针叠层（`WDA_EXCLUDEFROMCAPTURE`）、关闭或自定义全局快捷键、以及按前景进程名自动暂停的 `disabledProcesses` 黑名单。
   - **隐藏系统托盘图标 & 平滑静止自动隐藏**：支持一键隐藏托盘图标与 1 ~ 30 秒无操作渐隐恢复，隐藏期间 0% CPU / 0% GPU。
-- **原生极致性能与高稳定性渲染管线**：
-  - 纯 **C++20 静态编译单文件（~504 KB）**，无 Electron、无 .NET GC 停顿、零第三方运行库依赖。
-  - **零黑屏防污染渲染管线**：`FLIP_DISCARD` + 全屏硬件快速清屏（Fast Clear）+ 紧贴轨迹的**方向包围盒（OBB，斜向滑动减少 60%+ 无效像素着色）** + `SetMaximumFrameLatency(1)` 1 帧背压，彻底避免部分显卡驱动下的局部脏矩形黑屏/橡皮擦残留，同时保持低配核显高刷不卡顿。
-  - **窗口线程与 GPU 渲染线程彻底解耦** + **多显示器原生刷新率高精度定时同步** + `Per-Monitor DPI V2` 自动适配 + **静止 0% CPU 自动休眠**。
+- **渲染与性能**
+  - **CPU 与 GPU 可以同时工作**。程序将画面划分为 16×16 像素的图块，只绘制指针、拖尾和点击波纹覆盖的部分。火花由 CPU 最后统一合成。
+  - **按轨迹范围更新窗口**。日常移动使用一个透明窗口，大幅甩动时将轨迹拆成多个互不重叠的区域，通过 `UpdateLayeredWindow` 提交。静止形态平移时可复用已经绘好的指针。
+  - **按需加载 Direct3D 11**。计算着色器在构建时编译并嵌入程序。启用 GPU 会额外占用驱动和缓冲区内存，空闲时释放较大的图块缓冲区。
   - **原生兼容 Win11 自动隐藏任务栏**：为叠层窗口设置 `NonRudeHWND` 属性并在自动隐藏任务栏边缘自动留出 1px 触发间隙，在最大化/全屏软件下依然可顺畅呼出任务栏。
 - **全面系统界面覆盖与防丢光标守卫**：
   - **免提权直通任务栏与系统设置**：通过实机 `GW_HWNDPREV` 实时 Z-Order 与 `GetWindowBand` 精准判断，不再对 Win11 任务栏、系统托盘弹窗、Windows 设置、微软商店、计算器、终端等普通同级系统界面误退让。
@@ -55,10 +55,20 @@ A lightweight, GPU-accelerated Windows desktop cursor overlay built with native 
    - **`Ctrl + Alt + S`**：随时打开设置面板（隐藏托盘图标后也能快速唤出）
 4. **双击右下角托盘图标**打开原生图形设置面板，拖动滑块与调色盘实时生效；**右键托盘图标**可快速切换主题、指针/拖尾样式、自动隐藏与开机自启。
 
+### 选择渲染方式
+
+按 `Ctrl + Alt + S` 或双击托盘图标，在设置窗口左侧切换至 **「引擎与系统」**，即可一键切换三种渲染模式，更改立即生效并保存到配置文件：
+
+| 模式 | `cpuRendering` | `gpuAcceleration` | 工作方式 |
+| --- | --- | --- | --- |
+| **CPU + GPU 混渲（推荐）** | `true` | `true` | 默认。小范围移动由 CPU 处理，大幅高速拖尾由两者同帧分块协作（约 11 MB 显存，4K 流体千帧流畅）；显卡忙或未就绪时由 CPU 无缝补完当前帧。 |
+| **仅 CPU** | `true` | `false` | 全部图块由 CPU 绘制（约 5 MB 内存，0 显存），关闭 GPU 时卸载 `d3d11.dll`，适合极致轻量与办公省电场景。 |
+| **仅 GPU** | `false` | `true` | 优先由 GPU 计算着色器绘制图块，CPU 仅负责轨迹准备与合成，显卡满载或超时自动回退 CPU。 |
+
 ### 系统要求
 
 - Windows 10 (1803+) / Windows 11 64-bit
-- 支持 Direct3D 11 的显卡（支持多显示器与高刷新率）
+- GPU 加速需要支持 Direct3D 11 功能级别 11_0 的硬件。仅使用 CPU 渲染时无需该功能。
 
 ---
 
@@ -66,9 +76,12 @@ A lightweight, GPU-accelerated Windows desktop cursor overlay built with native 
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
-| `preset` | `"mist"` | 预设主题：`mist` / `skydive` / `obsidian` / `pure` / `invert`（黑白高反差）/ `custom`（启用下方自定义 HEX 配色） |
-| `cursorStyle` | `"skydive"` | 指针样式：`skydive`（圆角无柄）/ `classic`（经典带柄）/ `osu`（圆环准星）/ `dot`（悬浮光点）/ `paperplane`（极简纸飞机） |
+| `cpuRendering` | `true` | CPU 参与图块绘制。和 `gpuAcceleration` 同时开启时协作绘制同一帧。 |
+| `gpuAcceleration` | `true` | 启用 Direct3D 11 计算着色器。旧配置缺少这两项时默认双开，手动将两项均设为 `false` 时保留 CPU 渲染。 |
+| `preset` | `"skydive"` | 快捷视觉预设：`skydive`（冰蓝流光）/ `mist`（极简雾银）/ `fluid`（霓虹流体）/ `obsidian`（墨曜高反差）/ `invert`（黑白自适应）/ `custom`（修改任意视觉或手感参数时自动切入自定义） |
+| `cursorStyle` | `"skydive"` | 指针样式：`skydive`（圆角无柄）/ `classic`（经典带柄）/ `osu`（圆环准星）/ `dot`（悬浮光点）/ `paperplane`（双色折纸飞机） |
 | `trailStyle` | `"comet"` | 拖尾风格：`comet`（彗星流光）/ `neon`（霓虹丝带）/ `beads`（osu! 光点）/ `minimal`（极细丝线）/ `fluid`（流体虹彩涡流） |
+| `morphAnimation` | `"grow"` | 变形与恢复动画：`grow`（顺势收展，默认）/ `spin`（经典弧线旋正） |
 | `arrowSize` | `22.0` | 静止指针逻辑尺寸（DIP，自动按各屏幕 DPI 缩放） |
 | `trailWidth` | `10.5` | 拖尾头部直径（DIP） |
 | `trailDurationMs` | `175.0` | 拖尾存留时长（毫秒；在物理运动模糊模式下作为快门曝光倍率基准） |
@@ -82,10 +95,12 @@ A lightweight, GPU-accelerated Windows desktop cursor overlay built with native 
 | `morphOutMs` | `120.0` | 停下恢复指针的过渡时间（毫秒） |
 | `pauseInFullscreen` | `true` | 全屏游戏和独立播放器自动暂停。Chrome、Edge、Firefox 等常见浏览器的网页全屏继续显示流动指针，播放器主动隐藏指针时仍跟随隐藏。未识别的浏览器可关闭此项。 |
 | `clickPulse` | `true` | 点击时微缩按压与柔和光环反馈 |
-| `keepArrowOrientation` | `false` | 开启后在变形融入和停下恢复时保持箭头默认左上朝向不旋转，拖尾仍跟随运动方向 |
 | `physicsMotionBlur` | `false` | 启用物理运动模糊模式（按真实快门曝光窗口与瞬时速度生成不拖沓的物理运动模糊拖尾） |
 | `shakeToLocate` | `false` | 快速晃动鼠标时平滑放大指针便于在大屏/多屏下快速定位 |
 | `excludeFromCapture` | `false` | 开启后通过 `WDA_EXCLUDEFROMCAPTURE` 在截图与录屏软件中自动隐藏自定义指针图层 |
+| `hardwareCursorMode` | `false` | 开启后全程使用定制 32bpp ARGB 硬件指针（物理 0ms 延迟，尺寸由 `remoteCursorScale` / 设置页「硬件指针缩放」独立控制，特效层仅绘制拖尾与点击波纹） |
+| `autoHardwareCursorInRemote` | `true` | 检测到 Parsec 或 Windows 远程桌面（RDP）串流时自动切换 0 延迟定制硬件指针，远程跟手且永不丢鼠标 |
+| `remoteCursorScale` | `0.55` | 0 延迟硬件指针独立缩放倍率（`0.20` ~ `2.50`，适用于全程硬件模式与远程自动硬件模式），去耦宿主机高分 DPI 并在设置页提供「硬件指针缩放」实时滑块微调 |
 | `enableHotkeys` | `true` | 是否注册全局快捷键（关闭可彻底避免与其他软件快捷键冲突） |
 | `toggleHotkey` | `"Ctrl+Alt+M"` | 暂停 / 恢复特效的全局快捷键（支持 `Ctrl`/`Alt`/`Shift`/`Win` + 字母/数字/`F1`~`F24`） |
 | `settingsHotkey` | `"Ctrl+Alt+S"` | 打开设置面板的全局快捷键 |
@@ -125,10 +140,19 @@ powershell -ExecutionPolicy Bypass -File .\uninstall_uiaccess.ps1
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-编译产物输出到 `build\FluidCursor.exe`。可使用内置离线渲染模式生成 GPU 视觉校验图：
+编译产物输出到 `build\FluidCursor.exe`。离线预览和硬件指针图像都由 CPU 绘制。生成预览图可运行以下命令。
 
 ```powershell
 .\build\FluidCursor.exe --render-preview preview.png --render-shapes shapes_preview.png
+```
+
+运行过 `build.ps1` 生成着色器头文件后，可在 Visual Studio 的 x64 开发者 PowerShell 中对比三种模式。测试比较画面像素，并统计离屏绘制与回读耗时，不涵盖桌面合成和显示延迟。
+
+```powershell
+Push-Location build
+cl.exe /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN /Fehybrid_tiles.exe ..\tests\hybrid_tiles.cpp ..\src\config.cpp ..\src\motion_engine.cpp ..\src\sdf_rasterizer.cpp ..\src\gpu_tiles.cpp user32.lib
+.\hybrid_tiles.exe --require-gpu
+Pop-Location
 ```
 
 ## License
