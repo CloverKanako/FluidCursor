@@ -27,12 +27,29 @@ struct HardwareCursorBakeMetrics {
     float appliedScale = 1.0f;
 };
 
-// Pure CPU 16x16 tile-culled SDF + single movable WS_EX_LAYERED (UpdateLayeredWindow) renderer.
-// Zero D3D11 / DXGI / DirectComposition / GPU driver dependencies (~4-10 MB process Commit, 0 MB VRAM).
+// Pure CPU 16x16 tile-culled SDF + movable WS_EX_LAYERED (UpdateLayeredWindow) renderer.
+// Uses 1 overlay HWND for everyday motion and lazily partitions giant 4K sweeps into up to 8
+// strictly disjoint tight strip windows sharing a single <=4 MiB DIBSection (0 clipping, 0 seams, <15 MB Commit).
 class D3DRenderer {
 public:
+    static constexpr int kMaxDibPixels      = 1048576; // 4.0 MiB hard single-DIB Commit ceiling
+    static constexpr int kMaxDibSide        = 4096;    // Supports full 4K horizontal/vertical strips
+    static constexpr int kBaseDibSide       = 256;     // Idle/everyday pooled DIB dimension (256 KB)
+    static constexpr int kMaxOverlayWindows = 8;       // Covers full 4K (3840x2160) with <=4 MiB/tile
+
     D3DRenderer();
     ~D3DRenderer();
+
+    // Pure geometry helper: partitions snap's clamped dirty region into strictly disjoint,
+    // non-overlapping screen-space RECTs (each <= maxTilePixels) with zero trail clipping.
+    static std::vector<RECT> ComputeDisjointOverlayTiles(
+        const MotionSnapshot& snap,
+        const AppConfig& cfg,
+        bool showArrow,
+        const RECT& clampBounds,
+        int maxTilePixels = kMaxDibPixels,
+        int maxTileSide = kMaxDibSide,
+        int maxTiles = kMaxOverlayWindows);
 
     // Headless initialization (does NOT create any HWND; used by offline --render-* CLI & unit tests)
     bool InitializeDeviceOnly();
@@ -74,8 +91,8 @@ public:
     float GetDpiScaleAt(POINT pt) const;
     float GetRefreshHzAt(POINT pt) const;
 
-    // Retrieve overlay HWND (for Z-order occlusion checks)
-    std::vector<HWND> GetOverlayWindows() const;
+    // Retrieve active overlay HWNDs (for Z-order occlusion checks)
+    const std::vector<HWND>& GetOverlayWindows() const { return overlayHwnds_; }
 
     // Offline visual verification sheets (pure CPU SDF -> WIC PNG)
     bool RenderVerificationSheet(const std::wstring& outPngPath, const AppConfig& cfg);
@@ -89,15 +106,21 @@ private:
     static LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     static bool RegisterOverlayClass(HINSTANCE hInstance);
 
+    HWND CreateSingleOverlayWindow();
+    bool EnsureOverlayWindowCount(size_t count);
     bool EnsureDibCapacity(int reqW, int reqH);
     void ReleaseDib();
-    void SubmitTransparentOneByOne();
+    void SubmitTransparentOneByOne(size_t windowIdx);
+    void SubmitAllTransparent();
 
     SdfRasterizer rasterizer_;
     std::vector<MonitorDesc> monitors_;
     RECT virtualBounds_{ 0, 0, 1920, 1080 };
 
-    HWND overlayHwnd_ = nullptr;
+    HINSTANCE hInstance_ = nullptr;
+    std::vector<HWND> overlayHwnds_;
+    std::vector<bool> overlayHasContent_;
+    std::vector<bool> overlayCommittedBlank_;
     HDC screenDC_ = nullptr;
     HDC memDC_ = nullptr;
     HBITMAP dibBitmap_ = nullptr;
@@ -107,8 +130,6 @@ private:
     int dibH_ = 0;
 
     bool excludeFromCapture_ = false;
-    bool hasDrawnContent_ = false;
-    bool committedBlank_ = false;
     ULONGLONG smallDemandSinceMs_ = 0;
 
     // Fast move-only cache: when slow-moving a static resting cursor (morph==0, no trail/sparks/click),

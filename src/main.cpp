@@ -1115,7 +1115,6 @@ private:
             return;
         }
         cursorGuard.Initialize();
-        std::vector<HWND> cachedOverlayHwnds = renderer.GetOverlayWindows();
 
         POINT initPt{};
         if (!GetCursorPos(&initPt)) {
@@ -1181,7 +1180,6 @@ private:
 
             if (displayDirty_.exchange(false, std::memory_order_acq_rel)) {
                 renderer.RefreshMonitorCache();
-                cachedOverlayHwnds = renderer.GetOverlayWindows();
                 needFinalStaticFrame = true;
             }
 
@@ -1286,7 +1284,7 @@ private:
                 activeCfg.pauseInFullscreen,
                 desktopAccessible,
                 curPt,
-                cachedOverlayHwnds,
+                renderer.GetOverlayWindows(),
                 activeCfg.disabledProcesses,
                 preferHardware);
 

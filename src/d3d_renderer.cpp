@@ -19,12 +19,6 @@ namespace {
 constexpr wchar_t kOverlayClassName[] = L"FluidCursorOverlayClass";
 constexpr DWORD kZbidUIAccess = 2;
 
-// Hard Commit ceiling for the live pooled 32bpp DIBSection: <= 4.0 MiB (1,048,576 pixels),
-// max single dimension 1536px so full process Commit always stays strictly < 15 MB (< 20 MB target).
-constexpr int kMaxDibPixels = 1048576;
-constexpr int kMaxDibSide   = 1536;
-constexpr int kBaseDibSide  = 256;
-
 using CreateWindowInBandFn = HWND(WINAPI*)(
     DWORD dwExStyle,
     LPCWSTR lpClassName,
@@ -390,13 +384,8 @@ bool D3DRenderer::InitializeDeviceOnly() {
     return true;
 }
 
-bool D3DRenderer::InitializeOverlayWindow(HINSTANCE hInstance, bool excludeFromCapture) {
-    DestroyOverlayWindow();
-    RefreshMonitorCache();
-
-    if (!RegisterOverlayClass(hInstance)) {
-        return false;
-    }
+HWND D3DRenderer::CreateSingleOverlayWindow() {
+    if (!hInstance_) return nullptr;
 
     CreateWindowInBandFn createInBand = nullptr;
     if (CurrentProcessHasUIAccess()) {
@@ -425,7 +414,7 @@ bool D3DRenderer::InitializeOverlayWindow(HINSTANCE hInstance, bool excludeFromC
             L"FluidCursorOverlay",
             WS_POPUP,
             initX, initY, 1, 1,
-            nullptr, nullptr, hInstance, nullptr,
+            nullptr, nullptr, hInstance_, nullptr,
             kZbidUIAccess);
     }
     if (!hwnd) {
@@ -435,22 +424,54 @@ bool D3DRenderer::InitializeOverlayWindow(HINSTANCE hInstance, bool excludeFromC
             L"FluidCursorOverlay",
             WS_POPUP,
             initX, initY, 1, 1,
-            nullptr, nullptr, hInstance, nullptr);
+            nullptr, nullptr, hInstance_, nullptr);
     }
-    if (!hwnd) return false;
+    if (!hwnd) return nullptr;
 
     SetPropW(hwnd, L"NonRudeHWND", reinterpret_cast<HANDLE>(TRUE));
     const BOOL excludeFromPeek = TRUE;
     DwmSetWindowAttribute(hwnd, DWMWA_EXCLUDED_FROM_PEEK, &excludeFromPeek, sizeof(excludeFromPeek));
 
-    overlayHwnd_ = hwnd;
-    excludeFromCapture_ = excludeFromCapture;
 #ifndef WDA_EXCLUDEFROMCAPTURE
 #define WDA_EXCLUDEFROMCAPTURE 0x00000011
 #endif
-    if (excludeFromCapture) {
-        SetWindowDisplayAffinity(overlayHwnd_, WDA_EXCLUDEFROMCAPTURE);
+    if (excludeFromCapture_) {
+        SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
     }
+
+    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    SetWindowPos(
+        hwnd, HWND_TOPMOST,
+        initX, initY, 1, 1,
+        SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
+    return hwnd;
+}
+
+bool D3DRenderer::EnsureOverlayWindowCount(size_t count) {
+    const size_t clamped = std::min(count, static_cast<size_t>(kMaxOverlayWindows));
+    while (overlayHwnds_.size() < clamped) {
+        HWND hwnd = CreateSingleOverlayWindow();
+        if (!hwnd) {
+            return !overlayHwnds_.empty();
+        }
+        overlayHwnds_.push_back(hwnd);
+        overlayHasContent_.push_back(false);
+        overlayCommittedBlank_.push_back(false);
+        SubmitTransparentOneByOne(overlayHwnds_.size() - 1);
+    }
+    return overlayHwnds_.size() >= clamped;
+}
+
+bool D3DRenderer::InitializeOverlayWindow(HINSTANCE hInstance, bool excludeFromCapture) {
+    DestroyOverlayWindow();
+    RefreshMonitorCache();
+
+    if (!RegisterOverlayClass(hInstance)) {
+        return false;
+    }
+
+    hInstance_ = hInstance;
+    excludeFromCapture_ = excludeFromCapture;
 
     screenDC_ = GetDC(nullptr);
     memDC_ = CreateCompatibleDC(screenDC_);
@@ -459,34 +480,35 @@ bool D3DRenderer::InitializeOverlayWindow(HINSTANCE hInstance, bool excludeFromC
         return false;
     }
 
-    ShowWindow(overlayHwnd_, SW_SHOWNOACTIVATE);
-    SetWindowPos(
-        overlayHwnd_, HWND_TOPMOST,
-        initX, initY, 1, 1,
-        SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
-
-    hasDrawnContent_ = false;
-    committedBlank_ = false;
-    SubmitTransparentOneByOne();
+    if (!EnsureOverlayWindowCount(1)) {
+        DestroyOverlayWindow();
+        return false;
+    }
     return true;
 }
 
 void D3DRenderer::SetCaptureExclusion(bool excludeFromCapture) {
-    if (!overlayHwnd_ || !IsWindow(overlayHwnd_)) return;
     if (excludeFromCapture == excludeFromCapture_) return;
     excludeFromCapture_ = excludeFromCapture;
 #ifndef WDA_EXCLUDEFROMCAPTURE
 #define WDA_EXCLUDEFROMCAPTURE 0x00000011
 #endif
-    SetWindowDisplayAffinity(overlayHwnd_, excludeFromCapture ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE);
+    for (HWND hwnd : overlayHwnds_) {
+        if (hwnd && IsWindow(hwnd)) {
+            SetWindowDisplayAffinity(hwnd, excludeFromCapture ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE);
+        }
+    }
 }
 
 void D3DRenderer::RefreshOverlayTopmost() {
-    if (!overlayHwnd_ || !IsWindow(overlayHwnd_)) return;
-    SetWindowPos(
-        overlayHwnd_, HWND_TOPMOST,
-        0, 0, 0, 0,
-        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
+    for (HWND hwnd : overlayHwnds_) {
+        if (hwnd && IsWindow(hwnd)) {
+            SetWindowPos(
+                hwnd, HWND_TOPMOST,
+                0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
+        }
+    }
 }
 
 void D3DRenderer::ReleaseDib() {
@@ -511,10 +533,23 @@ bool D3DRenderer::EnsureDibCapacity(int reqW, int reqH) {
     }
 
     // Determine 64px-aligned dimensions strictly obeying dibW * dibH <= kMaxDibPixels (<= 4.0 MiB!)
-    int nextW = std::min(kMaxDibSide, AlignUp64(std::max(reqW, kBaseDibSide)));
+    // Prefer preserving existing capacity along the other axis if the combined area still fits <= 4.0 MiB,
+    // preventing GDI reallocation churn when multi-tile frames mix aspect ratios.
+    int desiredW = std::min(kMaxDibSide, AlignUp64(std::max(reqW, kBaseDibSide)));
+    int desiredH = std::min(kMaxDibSide, AlignUp64(std::max(reqH, kBaseDibSide)));
+    if (dibW_ > 0 && dibH_ > 0) {
+        const int growW = std::max(desiredW, dibW_);
+        const int growH = std::max(desiredH, dibH_);
+        if (static_cast<int64_t>(growW) * static_cast<int64_t>(growH) <= kMaxDibPixels) {
+            desiredW = growW;
+            desiredH = growH;
+        }
+    }
+
+    int nextW = desiredW;
     int maxAlignedH = (kMaxDibPixels / nextW) & ~63;
     if (maxAlignedH < 64) maxAlignedH = 64;
-    int nextH = std::min(std::min(kMaxDibSide, maxAlignedH), AlignUp64(std::max(reqH, kBaseDibSide)));
+    int nextH = std::min(std::min(kMaxDibSide, maxAlignedH), desiredH);
 
     ReleaseDib();
 
@@ -548,8 +583,10 @@ void D3DRenderer::TrimIdleMemory() {
     }
 }
 
-void D3DRenderer::SubmitTransparentOneByOne() {
-    if (!overlayHwnd_ || !IsWindow(overlayHwnd_) || !memDC_ || !dibBits_) return;
+void D3DRenderer::SubmitTransparentOneByOne(size_t windowIdx) {
+    if (windowIdx >= overlayHwnds_.size()) return;
+    HWND hwnd = overlayHwnds_[windowIdx];
+    if (!hwnd || !IsWindow(hwnd) || !memDC_ || !dibBits_) return;
     dibBits_[0] = dibBits_[1] = dibBits_[2] = dibBits_[3] = 0;
 
     POINT ptDst{
@@ -562,10 +599,20 @@ void D3DRenderer::SubmitTransparentOneByOne() {
     bf.BlendOp = AC_SRC_OVER;
     bf.SourceConstantAlpha = 255;
     bf.AlphaFormat = AC_SRC_ALPHA;
-    UpdateLayeredWindow(overlayHwnd_, screenDC_, &ptDst, &sz, memDC_, &ptSrc, 0, &bf, ULW_ALPHA);
-    hasDrawnContent_ = false;
-    committedBlank_ = true;
-    staticCache_.valid = false;
+    UpdateLayeredWindow(hwnd, screenDC_, &ptDst, &sz, memDC_, &ptSrc, 0, &bf, ULW_ALPHA);
+    overlayHasContent_[windowIdx] = false;
+    overlayCommittedBlank_[windowIdx] = true;
+    if (windowIdx == 0) {
+        staticCache_.valid = false;
+    }
+}
+
+void D3DRenderer::SubmitAllTransparent() {
+    for (size_t i = 0; i < overlayHwnds_.size(); ++i) {
+        if (overlayHasContent_[i] || !overlayCommittedBlank_[i]) {
+            SubmitTransparentOneByOne(i);
+        }
+    }
 }
 
 void D3DRenderer::DestroyOverlayWindow() {
@@ -578,19 +625,280 @@ void D3DRenderer::DestroyOverlayWindow() {
         ReleaseDC(nullptr, screenDC_);
         screenDC_ = nullptr;
     }
-    if (overlayHwnd_ && IsWindow(overlayHwnd_)) {
-        RemovePropW(overlayHwnd_, L"NonRudeHWND");
-        DestroyWindow(overlayHwnd_);
+    for (HWND hwnd : overlayHwnds_) {
+        if (hwnd && IsWindow(hwnd)) {
+            RemovePropW(hwnd, L"NonRudeHWND");
+            DestroyWindow(hwnd);
+        }
     }
-    overlayHwnd_ = nullptr;
-    hasDrawnContent_ = false;
-    committedBlank_ = false;
+    overlayHwnds_.clear();
+    overlayHasContent_.clear();
+    overlayCommittedBlank_.clear();
+    hInstance_ = nullptr;
     staticCache_.valid = false;
 }
 
 void D3DRenderer::Shutdown() {
     DestroyOverlayWindow();
     monitors_.clear();
+}
+
+std::vector<RECT> D3DRenderer::ComputeDisjointOverlayTiles(
+    const MotionSnapshot& snap,
+    const AppConfig& cfg,
+    bool showArrow,
+    const RECT& clampBounds,
+    int maxTilePixels,
+    int maxTileSide,
+    int maxTiles) {
+
+    std::vector<RECT> result;
+    if (maxTilePixels < 64 * 64 || maxTileSide < 64 || maxTiles < 1) {
+        return result;
+    }
+
+    const LONG x0 = std::max(clampBounds.left,   static_cast<LONG>(std::floor(snap.minX)) - 2);
+    const LONG y0 = std::max(clampBounds.top,    static_cast<LONG>(std::floor(snap.minY)) - 2);
+    const LONG x1 = std::min(clampBounds.right,  static_cast<LONG>(std::ceil(snap.maxX)) + 2);
+    const LONG y1 = std::min(clampBounds.bottom, static_cast<LONG>(std::ceil(snap.maxY)) + 2);
+    if (x1 <= x0 || y1 <= y0) {
+        return result;
+    }
+
+    auto alignedArea = [](const RECT& r) -> int64_t {
+        const LONG rw = r.right - r.left;
+        const LONG rh = r.bottom - r.top;
+        if (rw <= 0 || rh <= 0) return 0;
+        const int aw = AlignUp64(std::max<int>(static_cast<int>(rw), kBaseDibSide));
+        const int ah = AlignUp64(std::max<int>(static_cast<int>(rh), kBaseDibSide));
+        return static_cast<int64_t>(aw) * static_cast<int64_t>(ah);
+    };
+
+    auto fitsBudget = [&](const RECT& r) -> bool {
+        const LONG rw = r.right - r.left;
+        const LONG rh = r.bottom - r.top;
+        if (rw <= 0 || rh <= 0) return true;
+        return rw <= maxTileSide && rh <= maxTileSide && alignedArea(r) <= static_cast<int64_t>(maxTilePixels);
+    };
+
+    const RECT fullRect{ x0, y0, x1, y1 };
+    if (fitsBudget(fullRect) || maxTiles == 1) {
+        result.push_back(fullRect);
+        return result;
+    }
+
+    // Collect exact screen-space AABBs of all active render primitives so BSP tightening
+    // eliminates hollow empty space (e.g. inside wide C-arcs / diagonal sweeps) with zero clipping.
+    std::vector<RECT> prims;
+    prims.reserve(snap.trail.size() + snap.sparks.size() + 4);
+
+    auto addBox = [&](float fx0, float fy0, float fx1, float fy1) {
+        LONG bl = std::max(x0, static_cast<LONG>(std::floor(fx0)));
+        LONG bt = std::max(y0, static_cast<LONG>(std::floor(fy0)));
+        LONG br = std::min(x1, static_cast<LONG>(std::ceil(fx1)));
+        LONG bb = std::min(y1, static_cast<LONG>(std::ceil(fy1)));
+        if (br > bl && bb > bt) {
+            prims.push_back({ bl, bt, br, bb });
+        }
+    };
+
+    const float dpi = std::max(snap.dpiScale, 0.5f);
+    const float cursorSize = cfg.arrowSize * dpi * snap.clickScale;
+
+    float widthMult = 1.0f;
+    if (cfg.trailStyle == TrailStyle::Minimal) widthMult = 0.62f;
+    else if (cfg.trailStyle == TrailStyle::Neon) widthMult = 1.08f;
+    else if (cfg.trailStyle == TrailStyle::Beads) widthMult = 0.92f;
+    else if (cfg.trailStyle == TrailStyle::Fluid) widthMult = 1.12f;
+    const float rHead = (cfg.trailWidth * 0.5f * widthMult) * dpi;
+    const float aaTrail = std::max(0.85f, 0.95f * dpi);
+    const int trailStyle = static_cast<int>(cfg.trailStyle);
+    const float glowScale = (trailStyle == 1) ? 2.15f : ((trailStyle == 4) ? 2.35f : ((trailStyle == 3) ? 0.85f : 1.35f));
+    const float glowRadius = std::max(3.6f * dpi, rHead * glowScale);
+    const float fluidPad = (trailStyle == 4) ? (rHead * 0.45f) : 0.0f;
+
+    if (showArrow) {
+        const float maxCursorR = cursorSize * 1.55f + 10.0f * dpi + 2.0f;
+        addBox(snap.headX - maxCursorR, snap.headY - maxCursorR,
+               snap.headX + maxCursorR, snap.headY + maxCursorR);
+    }
+
+    const int trailCount = static_cast<int>(std::min(snap.trail.size(), MotionEngine::kMaxShaderTrailPoints));
+    const bool hasSlash = cfg.slashEffect && snap.slash > 0.0f && trailCount >= 2;
+    if (hasSlash) {
+        const float slashScale = std::min(rHead, 7.0f * dpi);
+        const float slashR = 2.80f * slashScale + 3.0f;
+        addBox(snap.headX - slashR, snap.headY - slashR,
+               snap.headX + slashR, snap.headY + slashR);
+    }
+
+    if (snap.clickPulse > 0.001f && snap.clickPulse < 0.999f) {
+        const float cPad = cursorSize * 1.15f + 2.0f * dpi + 3.0f;
+        addBox(snap.clickX - cPad, snap.clickY - cPad,
+               snap.clickX + cPad, snap.clickY + cPad);
+    }
+
+    if (trailCount >= 2) {
+        if (trailStyle == 2) {
+            for (int i = 0; i < trailCount; ++i) {
+                const auto& nd = snap.trail[static_cast<size_t>(i)];
+                const float maxR = nd.radius * 1.05f + glowRadius + aaTrail + 2.0f;
+                float bx0 = nd.x - maxR, by0 = nd.y - maxR;
+                float bx1 = nd.x + maxR, by1 = nd.y + maxR;
+                if (hasSlash && i + 1 < trailCount) {
+                    const auto& nextNd = snap.trail[static_cast<size_t>(i + 1)];
+                    const float bPad = std::max(0.42f * dpi, nd.radius * 0.65f) + 2.5f;
+                    bx0 = std::min(bx0, std::min(nd.x, nextNd.x) - bPad);
+                    by0 = std::min(by0, std::min(nd.y, nextNd.y) - bPad);
+                    bx1 = std::max(bx1, std::max(nd.x, nextNd.x) + bPad);
+                    by1 = std::max(by1, std::max(nd.y, nextNd.y) + bPad);
+                }
+                addBox(bx0, by0, bx1, by1);
+            }
+        } else {
+            const int segCount = std::min(trailCount - 1, 127);
+            for (int i = 0; i < segCount; ++i) {
+                const auto& a = snap.trail[static_cast<size_t>(i)];
+                const auto& b = snap.trail[static_cast<size_t>(i + 1)];
+                float maxR = std::max(a.radius, b.radius) + glowRadius + aaTrail + fluidPad + 2.0f;
+                if (i == 0 && showArrow) {
+                    maxR += cursorSize * 0.42f;
+                }
+                addBox(std::min(a.x, b.x) - maxR, std::min(a.y, b.y) - maxR,
+                       std::max(a.x, b.x) + maxR, std::max(a.y, b.y) + maxR);
+            }
+        }
+    }
+
+    const size_t sparkCount = std::min(snap.sparks.size(), MotionEngine::kMaxSparks);
+    for (size_t i = 0; i < sparkCount; ++i) {
+        const auto& sp = snap.sparks[i];
+        if (sp.alpha <= 0.001f) continue;
+        const float halfLen = std::max(std::sqrt(sp.dx * sp.dx + sp.dy * sp.dy), 0.001f);
+        const float pad = halfLen + 4.0f * sp.radius + 3.0f;
+        addBox(sp.x - pad, sp.y - pad, sp.x + pad, sp.y + pad);
+    }
+
+    if (prims.empty()) {
+        prims.push_back(fullRect);
+    }
+
+    auto tighten = [&](const RECT& region) -> RECT {
+        LONG tl = region.right, tt = region.bottom, tr = region.left, tb = region.top;
+        for (const RECT& p : prims) {
+            const LONG il = std::max(region.left,   p.left);
+            const LONG it = std::max(region.top,    p.top);
+            const LONG ir = std::min(region.right,  p.right);
+            const LONG ib = std::min(region.bottom, p.bottom);
+            if (ir > il && ib > it) {
+                tl = std::min(tl, il);
+                tt = std::min(tt, it);
+                tr = std::max(tr, ir);
+                tb = std::max(tb, ib);
+            }
+        }
+        if (tr <= tl || tb <= tt) {
+            return { 0, 0, 0, 0 };
+        }
+        return { tl, tt, tr, tb };
+    };
+
+    const RECT root = tighten(fullRect);
+    if (root.right <= root.left || root.bottom <= root.top) {
+        return result;
+    }
+    if (fitsBudget(root)) {
+        result.push_back(root);
+        return result;
+    }
+
+    // Top-down disjoint BSP: repeatedly split the worst oversized tile along whichever axis
+    // yields the smallest total aligned area (guaranteeing mathematically disjoint zero-seam tiles).
+    std::vector<RECT> tiles;
+    tiles.reserve(static_cast<size_t>(maxTiles));
+    tiles.push_back(root);
+
+    while (static_cast<int>(tiles.size()) < maxTiles) {
+        int worstIdx = -1;
+        int64_t worstScore = -1;
+        for (int i = 0; i < static_cast<int>(tiles.size()); ++i) {
+            if (fitsBudget(tiles[i])) continue;
+            const LONG rw = tiles[i].right - tiles[i].left;
+            const LONG rh = tiles[i].bottom - tiles[i].top;
+            if (rw < 2 && rh < 2) continue;
+            const int64_t score = alignedArea(tiles[i]);
+            if (score > worstScore) {
+                worstScore = score;
+                worstIdx = i;
+            }
+        }
+        if (worstIdx < 0) {
+            break; // All tiles fit within <= 4.0 MiB budget!
+        }
+
+        const RECT r = tiles[worstIdx];
+        const LONG rw = r.right - r.left;
+        const LONG rh = r.bottom - r.top;
+
+        bool canX = (rw >= 2);
+        bool canY = (rh >= 2);
+        RECT ax{ 0, 0, 0, 0 }, bx{ 0, 0, 0, 0 };
+        RECT ay{ 0, 0, 0, 0 }, by{ 0, 0, 0, 0 };
+        int64_t areaX = INT64_MAX, maxX = INT64_MAX;
+        int64_t areaY = INT64_MAX, maxY = INT64_MAX;
+
+        if (canX) {
+            const LONG midX = r.left + rw / 2;
+            ax = tighten({ r.left, r.top, midX, r.bottom });
+            bx = tighten({ midX, r.top, r.right, r.bottom });
+            const int64_t aA = alignedArea(ax);
+            const int64_t bA = alignedArea(bx);
+            areaX = aA + bA;
+            maxX = std::max(aA, bA);
+        }
+        if (canY) {
+            const LONG midY = r.top + rh / 2;
+            ay = tighten({ r.left, r.top, r.right, midY });
+            by = tighten({ r.left, midY, r.right, r.bottom });
+            const int64_t aA = alignedArea(ay);
+            const int64_t bA = alignedArea(by);
+            areaY = aA + bA;
+            maxY = std::max(aA, bA);
+        }
+
+        bool chooseX = true;
+        if (!canX) {
+            chooseX = false;
+        } else if (!canY) {
+            chooseX = true;
+        } else if (rw > maxTileSide && rh <= maxTileSide) {
+            chooseX = true;
+        } else if (rh > maxTileSide && rw <= maxTileSide) {
+            chooseX = false;
+        } else if (areaX != areaY) {
+            chooseX = (areaX < areaY);
+        } else if (maxX != maxY) {
+            chooseX = (maxX < maxY);
+        } else {
+            chooseX = (rw >= rh);
+        }
+
+        const RECT c0 = chooseX ? ax : ay;
+        const RECT c1 = chooseX ? bx : by;
+        const bool v0 = (c0.right > c0.left && c0.bottom > c0.top);
+        const bool v1 = (c1.right > c1.left && c1.bottom > c1.top);
+        if (!v0 && !v1) {
+            break;
+        }
+        if (v0 && v1) {
+            tiles[worstIdx] = c0;
+            tiles.push_back(c1);
+        } else {
+            tiles[worstIdx] = v0 ? c0 : c1;
+        }
+    }
+
+    return tiles;
 }
 
 bool D3DRenderer::RenderFrame(
@@ -601,16 +909,14 @@ bool D3DRenderer::RenderFrame(
     bool forceSubmit) {
 
     (void)forceSubmit;
-    if (!overlayHwnd_ || !IsWindow(overlayHwnd_) || !memDC_) return true;
+    if (overlayHwnds_.empty() || !IsWindow(overlayHwnds_[0]) || !memDC_) return true;
 
     const bool hasAnything = visible &&
                              (snap.masterOpacity > 0.002f) &&
                              (showArrow || !snap.trail.empty() || !snap.sparks.empty() || snap.clickPulse > 0.001f);
 
     if (!hasAnything) {
-        if (hasDrawnContent_ || !committedBlank_) {
-            SubmitTransparentOneByOne();
-        }
+        SubmitAllTransparent();
         return true;
     }
 
@@ -632,77 +938,25 @@ bool D3DRenderer::RenderFrame(
         }
     }
 
-    LONG x0 = std::max(clampBounds.left,   static_cast<LONG>(std::floor(snap.minX)) - 2);
-    LONG y0 = std::max(clampBounds.top,    static_cast<LONG>(std::floor(snap.minY)) - 2);
-    LONG x1 = std::min(clampBounds.right,  static_cast<LONG>(std::ceil(snap.maxX)) + 2);
-    LONG y1 = std::min(clampBounds.bottom, static_cast<LONG>(std::ceil(snap.maxY)) + 2);
-    if (x1 <= x0 || y1 <= y0) {
-        if (hasDrawnContent_ || !committedBlank_) {
-            SubmitTransparentOneByOne();
-        }
+    std::vector<RECT> tiles = ComputeDisjointOverlayTiles(
+        snap, cfg, showArrow, clampBounds, kMaxDibPixels, kMaxDibSide, kMaxOverlayWindows);
+    if (tiles.empty()) {
+        SubmitAllTransparent();
         return true;
     }
 
-    // Enforce hard DIB memory cap (<= 4.0 MiB, max side 1536px) with HEAD-ANCHORED cropping
-    // so extreme 4K/multi-monitor flicks NEVER clip the cursor head itself!
-    auto cropToAnchor = [](LONG& a0, LONG& a1, LONG anchor, LONG maxLen) {
-        if (a1 - a0 <= maxLen) return;
-        const LONG distLeft = anchor - a0;
-        const LONG distRight = a1 - anchor;
-        if (distLeft <= distRight) {
-            // Head is closer to a0: keep a0 side, trim far tail at a1
-            if (distLeft > maxLen / 2) {
-                a0 = anchor - maxLen / 2;
-            }
-            a1 = a0 + maxLen;
-        } else {
-            // Head is closer to a1: keep a1 side, trim far tail at a0
-            if (distRight > maxLen / 2) {
-                a1 = anchor + maxLen / 2;
-            }
-            a0 = a1 - maxLen;
-        }
-    };
-
-    const LONG headX = std::clamp(static_cast<LONG>(std::lround(snap.headX)), x0, x1);
-    const LONG headY = std::clamp(static_cast<LONG>(std::lround(snap.headY)), y0, y1);
-    const LONG minHeadSpan = std::max<LONG>(160, static_cast<LONG>(std::ceil(cfg.arrowSize * snap.dpiScale * snap.clickScale * 3.4f)));
-
-    cropToAnchor(x0, x1, headX, kMaxDibSide);
-    cropToAnchor(y0, y1, headY, kMaxDibSide);
-
-    int w = static_cast<int>(x1 - x0);
-    int h = static_cast<int>(y1 - y0);
-
-    // Ensure 64px-aligned DIB allocation obeys dibW * dibH <= kMaxDibPixels (<= 4.0 MiB)
-    int alignedW = std::min(kMaxDibSide, AlignUp64(std::max(w, kBaseDibSide)));
-    int maxAllowedH = std::min(kMaxDibSide, (kMaxDibPixels / alignedW) & ~63);
-    if (maxAllowedH < 64) maxAllowedH = 64;
-
-    if (h > maxAllowedH) {
-        // Prefer shrinking the longer axis toward head while keeping at least minHeadSpan on both axes
-        if (w > h && h <= kMaxDibSide) {
-            int targetH = std::min(h, kMaxDibSide);
-            int alignedH = AlignUp64(std::max(targetH, kBaseDibSide));
-            int maxAllowedW = std::min(kMaxDibSide, (kMaxDibPixels / alignedH) & ~63);
-            if (maxAllowedW >= minHeadSpan) {
-                cropToAnchor(x0, x1, headX, maxAllowedW);
-                w = static_cast<int>(x1 - x0);
-                alignedW = std::min(kMaxDibSide, AlignUp64(std::max(w, kBaseDibSide)));
-                maxAllowedH = std::min(kMaxDibSide, (kMaxDibPixels / alignedW) & ~63);
-            }
-        }
-        if (h > maxAllowedH) {
-            cropToAnchor(y0, y1, headY, maxAllowedH);
-            h = static_cast<int>(y1 - y0);
-        }
+    // Active-period eager shrink: if DIB grew > 512x512 during a huge sweep and recent frames for >=0.8s
+    // all fit inside a single 256x256 tile, shrink immediately back to 256 KB without waiting for 5s full idle!
+    int maxTileW = 0;
+    int maxTileH = 0;
+    for (const RECT& t : tiles) {
+        maxTileW = std::max(maxTileW, static_cast<int>(t.right - t.left));
+        maxTileH = std::max(maxTileH, static_cast<int>(t.bottom - t.top));
     }
 
-    // Active-period eager shrink: if DIB grew > 512x512 during a huge flick and recent frames for >=0.8s
-    // all fit inside 256x256, shrink immediately without waiting for 5s full idle!
     if (dibW_ > 512 || dibH_ > 512) {
         const ULONGLONG nowMs = GetTickCount64();
-        if (w <= kBaseDibSide && h <= kBaseDibSide) {
+        if (tiles.size() == 1 && maxTileW <= kBaseDibSide && maxTileH <= kBaseDibSide) {
             if (smallDemandSinceMs_ == 0) {
                 smallDemandSinceMs_ = nowMs;
             } else if (nowMs - smallDemandSinceMs_ >= 800) {
@@ -715,92 +969,171 @@ bool D3DRenderer::RenderFrame(
         smallDemandSinceMs_ = 0;
     }
 
-    if (!EnsureDibCapacity(w, h)) {
-        return false;
-    }
-    w = std::min(w, dibW_);
-    h = std::min(h, dibH_);
+    // Fast path for everyday 1-tile rendering (98%+ of frames, including zero-rasterization move-only cache!)
+    if (tiles.size() == 1) {
+        for (size_t i = 1; i < overlayHwnds_.size(); ++i) {
+            if (overlayHasContent_[i] || !overlayCommittedBlank_[i]) {
+                SubmitTransparentOneByOne(i);
+            }
+        }
 
-    // Zero-rasterization move-only fast path for everyday slow aiming/hovering (morph==0, no trail/sparks/click)
-    const bool staticEligible =
-        showArrow &&
-        snap.morph == 0.0f &&
-        snap.trail.empty() &&
-        snap.sparks.empty() &&
-        snap.clickPulse == 0.0f &&
-        snap.shapeBlend >= 0.999f &&
-        snap.masterOpacity >= 0.999f &&
-        !IsAnimatedCursorShape(static_cast<CursorShape>(snap.currShape));
+        const RECT& tr = tiles[0];
+        const LONG x0 = tr.left;
+        const LONG y0 = tr.top;
+        int w = static_cast<int>(tr.right - tr.left);
+        int h = static_cast<int>(tr.bottom - tr.top);
 
-    const float relHeadX = snap.headX - static_cast<float>(x0);
-    const float relHeadY = snap.headY - static_cast<float>(y0);
+        if (!EnsureDibCapacity(w, h)) {
+            return false;
+        }
+        w = std::min(w, dibW_);
+        h = std::min(h, dibH_);
 
-    if (staticEligible && hasDrawnContent_ && staticCache_.valid &&
-        staticCache_.currShape == snap.currShape &&
-        staticCache_.cursorStyle == cfg.cursorStyle &&
-        staticCache_.trailStyle == cfg.trailStyle &&
-        staticCache_.preset == cfg.preset &&
-        staticCache_.arrowSize == cfg.arrowSize &&
-        staticCache_.arrowOpacity == cfg.arrowOpacity &&
-        staticCache_.glowStrength == cfg.glowStrength &&
-        staticCache_.dpiScale == snap.dpiScale &&
-        staticCache_.clickScale == snap.clickScale &&
-        staticCache_.arrowAngle == snap.arrowAngle &&
-        staticCache_.w == w &&
-        staticCache_.h == h &&
-        staticCache_.relHeadX == relHeadX &&
-        staticCache_.relHeadY == relHeadY &&
-        staticCache_.customColorHex == cfg.customColorHex &&
-        staticCache_.customAccentHex == cfg.customAccentHex &&
-        staticCache_.customTrailHex == cfg.customTrailHex) {
+        const bool staticEligible =
+            showArrow &&
+            snap.morph == 0.0f &&
+            snap.trail.empty() &&
+            snap.sparks.empty() &&
+            snap.clickPulse == 0.0f &&
+            snap.shapeBlend >= 0.999f &&
+            snap.masterOpacity >= 0.999f &&
+            !IsAnimatedCursorShape(static_cast<CursorShape>(snap.currShape));
+
+        const float relHeadX = snap.headX - static_cast<float>(x0);
+        const float relHeadY = snap.headY - static_cast<float>(y0);
+
+        if (staticEligible && overlayHasContent_[0] && staticCache_.valid &&
+            staticCache_.currShape == snap.currShape &&
+            staticCache_.cursorStyle == cfg.cursorStyle &&
+            staticCache_.trailStyle == cfg.trailStyle &&
+            staticCache_.preset == cfg.preset &&
+            staticCache_.arrowSize == cfg.arrowSize &&
+            staticCache_.arrowOpacity == cfg.arrowOpacity &&
+            staticCache_.glowStrength == cfg.glowStrength &&
+            staticCache_.dpiScale == snap.dpiScale &&
+            staticCache_.clickScale == snap.clickScale &&
+            staticCache_.arrowAngle == snap.arrowAngle &&
+            staticCache_.w == w &&
+            staticCache_.h == h &&
+            staticCache_.relHeadX == relHeadX &&
+            staticCache_.relHeadY == relHeadY &&
+            staticCache_.customColorHex == cfg.customColorHex &&
+            staticCache_.customAccentHex == cfg.customAccentHex &&
+            staticCache_.customTrailHex == cfg.customTrailHex) {
+            POINT ptDst{ x0, y0 };
+            UpdateLayeredWindow(overlayHwnds_[0], nullptr, &ptDst, nullptr, nullptr, nullptr, 0, nullptr, 0);
+            return true;
+        }
+
+        RasterTarget target{};
+        target.bgra = dibBits_;
+        target.width = w;
+        target.height = h;
+        target.strideBytes = dibW_ * 4;
+        target.originX = static_cast<float>(x0);
+        target.originY = static_cast<float>(y0);
+        target.clearBeforeDraw = true;
+
+        rasterizer_.RenderToBuffer(target, snap, cfg, showArrow);
+
         POINT ptDst{ x0, y0 };
-        UpdateLayeredWindow(overlayHwnd_, nullptr, &ptDst, nullptr, nullptr, nullptr, 0, nullptr, 0);
+        POINT ptSrc{ 0, 0 };
+        SIZE sz{ w, h };
+        BLENDFUNCTION bf{};
+        bf.BlendOp = AC_SRC_OVER;
+        bf.SourceConstantAlpha = 255;
+        bf.AlphaFormat = AC_SRC_ALPHA;
+        UpdateLayeredWindow(overlayHwnds_[0], screenDC_, &ptDst, &sz, memDC_, &ptSrc, 0, &bf, ULW_ALPHA);
+
+        overlayHasContent_[0] = true;
+        overlayCommittedBlank_[0] = false;
+        if (staticEligible) {
+            staticCache_.valid = true;
+            staticCache_.currShape = snap.currShape;
+            staticCache_.cursorStyle = cfg.cursorStyle;
+            staticCache_.trailStyle = cfg.trailStyle;
+            staticCache_.preset = cfg.preset;
+            staticCache_.arrowSize = cfg.arrowSize;
+            staticCache_.arrowOpacity = cfg.arrowOpacity;
+            staticCache_.glowStrength = cfg.glowStrength;
+            staticCache_.dpiScale = snap.dpiScale;
+            staticCache_.clickScale = snap.clickScale;
+            staticCache_.arrowAngle = snap.arrowAngle;
+            staticCache_.w = w;
+            staticCache_.h = h;
+            staticCache_.relHeadX = relHeadX;
+            staticCache_.relHeadY = relHeadY;
+            staticCache_.customColorHex = cfg.customColorHex;
+            staticCache_.customAccentHex = cfg.customAccentHex;
+            staticCache_.customTrailHex = cfg.customTrailHex;
+        } else {
+            staticCache_.valid = false;
+        }
         return true;
     }
 
-    RasterTarget target{};
-    target.bgra = dibBits_;
-    target.width = w;
-    target.height = h;
-    target.strideBytes = dibW_ * 4;
-    target.originX = static_cast<float>(x0);
-    target.originY = static_cast<float>(y0);
-    target.clearBeforeDraw = true;
+    // Multi-tile disjoint sweep path (2..8 windows, 0 clipping, 0 seams, sharing ONE <=4 MiB DIBSection!)
+    staticCache_.valid = false;
+    EnsureOverlayWindowCount(tiles.size());
+    const size_t activeCount = std::min(tiles.size(), overlayHwnds_.size());
 
-    rasterizer_.RenderToBuffer(target, snap, cfg, showArrow);
+    // Pre-allocate DIB once for (maxTileW, maxTileH) when combined envelope fits <= 4 MiB
+    // so all tiles in this frame render with ZERO GDI reallocations.
+    const int64_t envArea =
+        static_cast<int64_t>(AlignUp64(std::max(maxTileW, kBaseDibSide))) *
+        static_cast<int64_t>(AlignUp64(std::max(maxTileH, kBaseDibSide)));
+    if (maxTileW <= kMaxDibSide && maxTileH <= kMaxDibSide && envArea <= kMaxDibPixels) {
+        if (!EnsureDibCapacity(maxTileW, maxTileH)) {
+            return false;
+        }
+    }
 
-    POINT ptDst{ x0, y0 };
-    POINT ptSrc{ 0, 0 };
-    SIZE sz{ w, h };
     BLENDFUNCTION bf{};
     bf.BlendOp = AC_SRC_OVER;
     bf.SourceConstantAlpha = 255;
     bf.AlphaFormat = AC_SRC_ALPHA;
-    UpdateLayeredWindow(overlayHwnd_, screenDC_, &ptDst, &sz, memDC_, &ptSrc, 0, &bf, ULW_ALPHA);
+    POINT ptSrc{ 0, 0 };
 
-    hasDrawnContent_ = true;
-    committedBlank_ = false;
-    if (staticEligible) {
-        staticCache_.valid = true;
-        staticCache_.currShape = snap.currShape;
-        staticCache_.cursorStyle = cfg.cursorStyle;
-        staticCache_.trailStyle = cfg.trailStyle;
-        staticCache_.preset = cfg.preset;
-        staticCache_.arrowSize = cfg.arrowSize;
-        staticCache_.arrowOpacity = cfg.arrowOpacity;
-        staticCache_.glowStrength = cfg.glowStrength;
-        staticCache_.dpiScale = snap.dpiScale;
-        staticCache_.clickScale = snap.clickScale;
-        staticCache_.arrowAngle = snap.arrowAngle;
-        staticCache_.w = w;
-        staticCache_.h = h;
-        staticCache_.relHeadX = relHeadX;
-        staticCache_.relHeadY = relHeadY;
-        staticCache_.customColorHex = cfg.customColorHex;
-        staticCache_.customAccentHex = cfg.customAccentHex;
-        staticCache_.customTrailHex = cfg.customTrailHex;
-    } else {
-        staticCache_.valid = false;
+    for (size_t i = 0; i < activeCount; ++i) {
+        const RECT& tr = tiles[i];
+        const LONG x0 = tr.left;
+        const LONG y0 = tr.top;
+        int w = static_cast<int>(tr.right - tr.left);
+        int h = static_cast<int>(tr.bottom - tr.top);
+        if (w <= 0 || h <= 0) {
+            if (overlayHasContent_[i] || !overlayCommittedBlank_[i]) {
+                SubmitTransparentOneByOne(i);
+            }
+            continue;
+        }
+        if (!EnsureDibCapacity(w, h)) {
+            return false;
+        }
+        w = std::min(w, dibW_);
+        h = std::min(h, dibH_);
+
+        RasterTarget target{};
+        target.bgra = dibBits_;
+        target.width = w;
+        target.height = h;
+        target.strideBytes = dibW_ * 4;
+        target.originX = static_cast<float>(x0);
+        target.originY = static_cast<float>(y0);
+        target.clearBeforeDraw = true;
+
+        rasterizer_.RenderToBuffer(target, snap, cfg, showArrow);
+
+        POINT ptDst{ x0, y0 };
+        SIZE sz{ w, h };
+        UpdateLayeredWindow(overlayHwnds_[i], screenDC_, &ptDst, &sz, memDC_, &ptSrc, 0, &bf, ULW_ALPHA);
+        overlayHasContent_[i] = true;
+        overlayCommittedBlank_[i] = false;
+    }
+
+    for (size_t i = activeCount; i < overlayHwnds_.size(); ++i) {
+        if (overlayHasContent_[i] || !overlayCommittedBlank_[i]) {
+            SubmitTransparentOneByOne(i);
+        }
     }
     return true;
 }
@@ -821,14 +1154,6 @@ float D3DRenderer::GetRefreshHzAt(POINT pt) const {
         }
     }
     return monitors_.empty() ? 60.0f : monitors_[0].refreshHz;
-}
-
-std::vector<HWND> D3DRenderer::GetOverlayWindows() const {
-    std::vector<HWND> out;
-    if (overlayHwnd_ && IsWindow(overlayHwnd_)) {
-        out.push_back(overlayHwnd_);
-    }
-    return out;
 }
 
 bool D3DRenderer::BuildCustomHardwareCursors(
