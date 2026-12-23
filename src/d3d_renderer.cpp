@@ -1,11 +1,11 @@
 #include "d3d_renderer.h"
-#include "shaders.h"
 
-#include <d3dcompiler.h>
 #include <dwmapi.h>
 #include <shellapi.h>
 #include <shellscalingapi.h>
 #include <wincodec.h>
+#include <wrl/client.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -18,6 +18,12 @@ namespace {
 
 constexpr wchar_t kOverlayClassName[] = L"FluidCursorOverlayClass";
 constexpr DWORD kZbidUIAccess = 2;
+
+// Hard Commit ceiling for the live pooled 32bpp DIBSection: <= 4.0 MiB (1,048,576 pixels),
+// max single dimension 1536px so full process Commit always stays strictly < 15 MB (< 20 MB target).
+constexpr int kMaxDibPixels = 1048576;
+constexpr int kMaxDibSide   = 1536;
+constexpr int kBaseDibSide  = 256;
 
 using CreateWindowInBandFn = HWND(WINAPI*)(
     DWORD dwExStyle,
@@ -70,9 +76,7 @@ struct AutoHideTaskbarInfo {
     HMONITOR hMon = nullptr;
 };
 
-// Pure local Win32 check (ZERO Explorer/Shell RPC such as SHAppBarMessage, which can block
-// the main UI thread when installers or voice overlays exit and stall explorer.exe!).
-// Detects auto-hide taskbar edge purely via Shell_TrayWnd geometry vs monitor bounds.
+// Pure local Win32 geometry check (zero Explorer RPC) to preserve 1px auto-hide taskbar trigger edge.
 AutoHideTaskbarInfo QueryAutoHideTaskbar() {
     AutoHideTaskbarInfo info{};
     HWND tb = FindWindowW(L"Shell_TrayWnd", nullptr);
@@ -109,19 +113,6 @@ AutoHideTaskbarInfo QueryAutoHideTaskbar() {
         info.edge = (cx < mi.rcMonitor.left + monW / 2) ? ABE_LEFT : ABE_RIGHT;
     }
     return info;
-}
-
-RECT ClampRectToSize(RECT r, LONG width, LONG height) {
-    RECT out{};
-    out.left   = std::clamp(r.left,   0L, width);
-    out.top    = std::clamp(r.top,    0L, height);
-    out.right  = std::clamp(r.right,  0L, width);
-    out.bottom = std::clamp(r.bottom, 0L, height);
-    return out;
-}
-
-bool IsValidRect(const RECT& r) {
-    return (r.right > r.left) && (r.bottom > r.top);
 }
 
 bool SaveBGRA32ToPng(const std::wstring& path, UINT width, UINT height, const std::vector<uint8_t>& bgra) {
@@ -166,6 +157,136 @@ bool SaveBGRA32ToPng(const std::wstring& path, UINT width, UINT height, const st
     return SUCCEEDED(encoder->Commit());
 }
 
+struct ShapeNormBounds {
+    float minX;
+    float maxX;
+    float minY;
+    float maxY;
+};
+
+ShapeNormBounds ComputeNormalizedShapeBounds(CursorShape shape, CursorStyle style) {
+    auto arrowBase = [&]() -> ShapeNormBounds {
+        switch (style) {
+        case CursorStyle::Classic: return { -0.08f, 0.74f, -0.08f, 1.12f };
+        case CursorStyle::Osu:     return { -0.50f, 0.50f, -0.50f, 0.50f };
+        case CursorStyle::Dot:     return { -0.30f, 0.30f, -0.30f, 0.30f };
+        default:                   return { -0.08f, 0.80f, -0.08f, 1.08f };
+        }
+    };
+    auto unionBounds = [](ShapeNormBounds a, ShapeNormBounds b) -> ShapeNormBounds {
+        return {
+            std::min(a.minX, b.minX),
+            std::max(a.maxX, b.maxX),
+            std::min(a.minY, b.minY),
+            std::max(a.maxY, b.maxY)
+        };
+    };
+
+    const bool centeredStyle = (style == CursorStyle::Osu || style == CursorStyle::Dot);
+    switch (shape) {
+    case CursorShape::Arrow:
+        return arrowBase();
+    case CursorShape::AppStarting: {
+        float cx = centeredStyle ? 0.62f : 0.84f;
+        float cy = centeredStyle ? 0.52f : 0.58f;
+        return unionBounds(arrowBase(), { cx - 0.27f, cx + 0.27f, cy - 0.27f, cy + 0.27f });
+    }
+    case CursorShape::Help:
+    case CursorShape::Pin:
+    case CursorShape::Person: {
+        float cx = centeredStyle ? 0.66f : 0.92f;
+        float cy = centeredStyle ? 0.54f : 0.62f;
+        return unionBounds(arrowBase(), { cx - 0.22f, cx + 0.22f, cy - 0.30f, cy + 0.32f });
+    }
+    case CursorShape::Hand:
+        return { -0.41f, 0.72f, -0.05f, 1.04f };
+    case CursorShape::IBeam:
+        return { -0.28f, 0.28f, -0.56f, 0.56f };
+    case CursorShape::ResizeH:
+        return { -0.53f, 0.53f, -0.26f, 0.26f };
+    case CursorShape::ResizeV:
+        return { -0.26f, 0.26f, -0.53f, 0.53f };
+    case CursorShape::ResizeNWSE:
+    case CursorShape::ResizeNESW:
+        return { -0.46f, 0.46f, -0.46f, 0.46f };
+    case CursorShape::Cross:
+        return { -0.54f, 0.54f, -0.54f, 0.54f };
+    case CursorShape::MoveAll:
+        return { -0.58f, 0.58f, -0.58f, 0.58f };
+    case CursorShape::Wait:
+        return { -0.46f, 0.46f, -0.46f, 0.46f };
+    case CursorShape::No:
+        return { -0.47f, 0.47f, -0.47f, 0.47f };
+    case CursorShape::UpArrow:
+        return { -0.36f, 0.36f, -0.04f, 1.04f };
+    default:
+        return { -0.60f, 0.60f, -0.60f, 0.60f };
+    }
+}
+
+HCURSOR CreateStraightAlphaHardwareCursor(int dim, int hotX, int hotY, const uint8_t* straightBgra) {
+    BITMAPV5HEADER bi{};
+    bi.bV5Size = sizeof(BITMAPV5HEADER);
+    bi.bV5Width = dim;
+    bi.bV5Height = -dim;
+    bi.bV5Planes = 1;
+    bi.bV5BitCount = 32;
+    bi.bV5Compression = BI_BITFIELDS;
+    bi.bV5RedMask   = 0x00FF0000;
+    bi.bV5GreenMask = 0x0000FF00;
+    bi.bV5BlueMask  = 0x000000FF;
+    bi.bV5AlphaMask = 0xFF000000;
+
+    void* bits = nullptr;
+    HDC screenDC = GetDC(nullptr);
+    HBITMAP hColor = CreateDIBSection(
+        screenDC, reinterpret_cast<BITMAPINFO*>(&bi), DIB_RGB_COLORS, &bits, nullptr, 0);
+    ReleaseDC(nullptr, screenDC);
+    if (!hColor || !bits) {
+        if (hColor) DeleteObject(hColor);
+        return nullptr;
+    }
+    std::memcpy(bits, straightBgra, static_cast<size_t>(dim) * static_cast<size_t>(dim) * 4u);
+
+    const size_t maskStride = static_cast<size_t>(((dim + 15) / 16) * 2);
+    std::vector<uint8_t> zeroMask(maskStride * static_cast<size_t>(dim), 0u);
+    HBITMAP hMask = CreateBitmap(dim, dim, 1, 1, zeroMask.data());
+    if (!hMask) {
+        DeleteObject(hColor);
+        return nullptr;
+    }
+
+    ICONINFO ii{};
+    ii.fIcon = FALSE;
+    ii.xHotspot = static_cast<DWORD>(std::clamp(hotX, 0, dim - 1));
+    ii.yHotspot = static_cast<DWORD>(std::clamp(hotY, 0, dim - 1));
+    ii.hbmMask = hMask;
+    ii.hbmColor = hColor;
+
+    using SetThreadCursorCreationScalingFn = UINT(WINAPI*)(UINT);
+    static const SetThreadCursorCreationScalingFn setCursorScaling = []() -> SetThreadCursorCreationScalingFn {
+        HMODULE hUser32 = GetModuleHandleW(L"user32.dll");
+        return hUser32
+            ? reinterpret_cast<SetThreadCursorCreationScalingFn>(GetProcAddress(hUser32, "SetThreadCursorCreationScaling"))
+            : nullptr;
+    }();
+    UINT prevScaling = 0;
+    if (setCursorScaling) {
+        prevScaling = setCursorScaling(1u /* CURSOR_CREATION_SCALING_NONE */);
+    }
+    HCURSOR hCur = reinterpret_cast<HCURSOR>(CreateIconIndirect(&ii));
+    if (setCursorScaling && prevScaling != 0) {
+        setCursorScaling(prevScaling);
+    }
+    DeleteObject(hMask);
+    DeleteObject(hColor);
+    return hCur;
+}
+
+inline int AlignUp64(int v) noexcept {
+    return (v + 63) & ~63;
+}
+
 } // namespace
 
 D3DRenderer::D3DRenderer() = default;
@@ -197,13 +318,12 @@ bool D3DRenderer::RegisterOverlayClass(HINSTANCE hInstance) {
     return atom != 0 || GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
 }
 
-std::vector<MonitorWindowDesc> D3DRenderer::CreateOverlayWindows(HINSTANCE hInstance, bool excludeFromCapture) {
+void D3DRenderer::RefreshMonitorCache() {
     struct MonEntry {
         HMONITOR hMon;
         RECT rect;
     };
     std::vector<MonEntry> found;
-
     EnumDisplayMonitors(
         nullptr, nullptr,
         [](HMONITOR hMon, HDC, LPRECT lprc, LPARAM data) -> BOOL {
@@ -221,8 +341,62 @@ std::vector<MonitorWindowDesc> D3DRenderer::CreateOverlayWindows(HINSTANCE hInst
 
     const AutoHideTaskbarInfo autoHideTb = QueryAutoHideTaskbar();
 
-    std::vector<MonitorWindowDesc> result;
-    result.reserve(found.size());
+    monitors_.clear();
+    monitors_.reserve(found.size());
+    bool first = true;
+    RECT uRect{ 0, 0, 1920, 1080 };
+
+    for (auto entry : found) {
+        RECT raw = entry.rect;
+        RECT safe = entry.rect;
+        if (autoHideTb.enabled && (autoHideTb.hMon == nullptr || autoHideTb.hMon == entry.hMon)) {
+            switch (autoHideTb.edge) {
+            case ABE_TOP:    safe.top    += 1; break;
+            case ABE_LEFT:   safe.left   += 1; break;
+            case ABE_RIGHT:  safe.right  -= 1; break;
+            case ABE_BOTTOM:
+            default:         safe.bottom -= 1; break;
+            }
+        } else {
+            safe.bottom -= 1;
+        }
+        if (safe.right <= safe.left || safe.bottom <= safe.top) continue;
+
+        MonitorDesc desc{};
+        desc.hMonitor = entry.hMon;
+        desc.rawBounds = raw;
+        desc.bounds = safe;
+        desc.dpiScale = QueryMonitorDpiScale(entry.hMon);
+        desc.refreshHz = QueryMonitorRefreshHz(entry.hMon);
+        monitors_.push_back(desc);
+
+        if (first) {
+            uRect = safe;
+            first = false;
+        } else {
+            uRect.left   = std::min(uRect.left,   safe.left);
+            uRect.top    = std::min(uRect.top,    safe.top);
+            uRect.right  = std::max(uRect.right,  safe.right);
+            uRect.bottom = std::max(uRect.bottom, safe.bottom);
+        }
+    }
+
+    virtualBounds_ = uRect;
+}
+
+bool D3DRenderer::InitializeDeviceOnly() {
+    // Strictly headless: never creates an HWND (safe for offline --render-* CLI & unit tests)
+    RefreshMonitorCache();
+    return true;
+}
+
+bool D3DRenderer::InitializeOverlayWindow(HINSTANCE hInstance, bool excludeFromCapture) {
+    DestroyOverlayWindow();
+    RefreshMonitorCache();
+
+    if (!RegisterOverlayClass(hInstance)) {
+        return false;
+    }
 
     CreateWindowInBandFn createInBand = nullptr;
     if (CurrentProcessHasUIAccess()) {
@@ -233,573 +407,190 @@ std::vector<MonitorWindowDesc> D3DRenderer::CreateOverlayWindows(HINSTANCE hInst
         }
     }
 
-    // WS_EX_NOREDIRECTIONBITMAP: zero-copy GPU DirectComposition surface without GDI redirection bitmap
-    // WS_EX_LAYERED | WS_EX_TRANSPARENT: REQUIRED pair on Windows 10/11 for cross-process click & wheel pass-through
-    const DWORD exStyle = WS_EX_NOREDIRECTIONBITMAP |
-                          WS_EX_LAYERED |
+    // Standard UpdateLayeredWindow style (NO WS_EX_NOREDIRECTIONBITMAP, NO SetLayeredWindowAttributes!)
+    const DWORD exStyle = WS_EX_LAYERED |
                           WS_EX_TRANSPARENT |
                           WS_EX_TOPMOST |
                           WS_EX_TOOLWINDOW |
                           WS_EX_NOACTIVATE;
 
-    for (auto entry : found) {
-        // Always inset every monitor overlay by 1px (along the auto-hide taskbar edge when active,
-        // or the bottom edge otherwise). This accomplishes two critical stability guarantees:
-        //  1) Shell's RudeWindowManager NEVER classifies FluidCursorOverlay as fullscreen (auto-hide taskbar works 100%).
-        //  2) Windows DWM / Optimus / AMD MPO drivers NEVER promote this transparent overlay into
-        //     Fullscreen Independent Flip / MPO plane, preventing black-screen lockups on mixed-DPI laptops!
-        if (autoHideTb.enabled && (autoHideTb.hMon == nullptr || autoHideTb.hMon == entry.hMon)) {
-            switch (autoHideTb.edge) {
-            case ABE_TOP:    entry.rect.top    += 1; break;
-            case ABE_LEFT:   entry.rect.left   += 1; break;
-            case ABE_RIGHT:  entry.rect.right  -= 1; break;
-            case ABE_BOTTOM:
-            default:         entry.rect.bottom -= 1; break;
-            }
-        } else {
-            entry.rect.bottom -= 1;
-        }
+    const int initX = monitors_.empty() ? 0 : monitors_[0].bounds.left;
+    const int initY = monitors_.empty() ? 0 : monitors_[0].bounds.top;
 
-        const int width = entry.rect.right - entry.rect.left;
-        const int height = entry.rect.bottom - entry.rect.top;
-        if (width <= 0 || height <= 0) continue;
+    HWND hwnd = nullptr;
+    if (createInBand) {
+        hwnd = createInBand(
+            exStyle,
+            kOverlayClassName,
+            L"FluidCursorOverlay",
+            WS_POPUP,
+            initX, initY, 1, 1,
+            nullptr, nullptr, hInstance, nullptr,
+            kZbidUIAccess);
+    }
+    if (!hwnd) {
+        hwnd = CreateWindowExW(
+            exStyle,
+            kOverlayClassName,
+            L"FluidCursorOverlay",
+            WS_POPUP,
+            initX, initY, 1, 1,
+            nullptr, nullptr, hInstance, nullptr);
+    }
+    if (!hwnd) return false;
 
-        HWND hwnd = nullptr;
-        if (createInBand) {
-            hwnd = createInBand(
-                exStyle,
-                kOverlayClassName,
-                L"FluidCursorOverlay",
-                WS_POPUP,
-                entry.rect.left, entry.rect.top, width, height,
-                nullptr, nullptr, hInstance, nullptr,
-                kZbidUIAccess);
-        }
-        if (!hwnd) {
-            hwnd = CreateWindowExW(
-                exStyle,
-                kOverlayClassName,
-                L"FluidCursorOverlay",
-                WS_POPUP,
-                entry.rect.left, entry.rect.top, width, height,
-                nullptr, nullptr, hInstance, nullptr);
-        }
-        if (!hwnd) continue;
+    SetPropW(hwnd, L"NonRudeHWND", reinterpret_cast<HANDLE>(TRUE));
+    const BOOL excludeFromPeek = TRUE;
+    DwmSetWindowAttribute(hwnd, DWMWA_EXCLUDED_FROM_PEEK, &excludeFromPeek, sizeof(excludeFromPeek));
 
-        // Explicitly tell Windows Explorer's RudeWindowManager NOT to treat this transparent
-        // overlay as a fullscreen app (prevents blocking auto-hide taskbar & notifications!).
-        SetPropW(hwnd, L"NonRudeHWND", reinterpret_cast<HANDLE>(TRUE));
-
-        // Taskbar thumbnail Peek can fade even a topmost window without changing its Z-order.
-        const BOOL excludeFromPeek = TRUE;
-        DwmSetWindowAttribute(hwnd, DWMWA_EXCLUDED_FROM_PEEK, &excludeFromPeek, sizeof(excludeFromPeek));
-
-        // Optional: exclude overlay cursor from screenshots & screen capture (Win10 2004+)
+    overlayHwnd_ = hwnd;
+    excludeFromCapture_ = excludeFromCapture;
 #ifndef WDA_EXCLUDEFROMCAPTURE
 #define WDA_EXCLUDEFROMCAPTURE 0x00000011
 #endif
-        if (excludeFromCapture) {
-            SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
-        }
-
-        // Required for WS_EX_LAYERED windows so DWM composites the DirectComposition visual at full alpha
-        SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
-        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        SetWindowPos(
-            hwnd, HWND_TOPMOST,
-            entry.rect.left, entry.rect.top, width, height,
-            SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
-
-        MonitorWindowDesc desc{};
-        desc.hMonitor = entry.hMon;
-        desc.bounds = entry.rect;
-        desc.dpiScale = QueryMonitorDpiScale(entry.hMon);
-        desc.refreshHz = QueryMonitorRefreshHz(entry.hMon);
-        desc.hwnd = hwnd;
-        result.push_back(desc);
+    if (excludeFromCapture) {
+        SetWindowDisplayAffinity(overlayHwnd_, WDA_EXCLUDEFROMCAPTURE);
     }
 
-    return result;
+    screenDC_ = GetDC(nullptr);
+    memDC_ = CreateCompatibleDC(screenDC_);
+    if (!screenDC_ || !memDC_ || !EnsureDibCapacity(kBaseDibSide, kBaseDibSide)) {
+        DestroyOverlayWindow();
+        return false;
+    }
+
+    ShowWindow(overlayHwnd_, SW_SHOWNOACTIVATE);
+    SetWindowPos(
+        overlayHwnd_, HWND_TOPMOST,
+        initX, initY, 1, 1,
+        SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
+
+    hasDrawnContent_ = false;
+    committedBlank_ = false;
+    SubmitTransparentOneByOne();
+    return true;
 }
 
-void D3DRenderer::ApplyCaptureExclusion(const std::vector<MonitorWindowDesc>& windows, bool excludeFromCapture) {
+void D3DRenderer::SetCaptureExclusion(bool excludeFromCapture) {
+    if (!overlayHwnd_ || !IsWindow(overlayHwnd_)) return;
+    if (excludeFromCapture == excludeFromCapture_) return;
+    excludeFromCapture_ = excludeFromCapture;
 #ifndef WDA_EXCLUDEFROMCAPTURE
 #define WDA_EXCLUDEFROMCAPTURE 0x00000011
 #endif
-    const DWORD affinity = excludeFromCapture ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE;
-    for (const auto& w : windows) {
-        if (w.hwnd && IsWindow(w.hwnd)) {
-            SetWindowDisplayAffinity(w.hwnd, affinity);
-        }
-    }
+    SetWindowDisplayAffinity(overlayHwnd_, excludeFromCapture ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE);
 }
 
-void D3DRenderer::RefreshOverlayTopmost(const std::vector<MonitorWindowDesc>& windows) {
-    for (const auto& w : windows) {
-        if (w.hwnd && IsWindow(w.hwnd)) {
-            SetWindowPos(
-                w.hwnd, HWND_TOPMOST,
-                0, 0, 0, 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
-        }
-    }
+void D3DRenderer::RefreshOverlayTopmost() {
+    if (!overlayHwnd_ || !IsWindow(overlayHwnd_)) return;
+    SetWindowPos(
+        overlayHwnd_, HWND_TOPMOST,
+        0, 0, 0, 0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
 }
 
-void D3DRenderer::DestroyOverlayWindows(std::vector<MonitorWindowDesc>& windows) {
-    for (auto& w : windows) {
-        if (w.hwnd && IsWindow(w.hwnd)) {
-            RemovePropW(w.hwnd, L"NonRudeHWND");
-            DestroyWindow(w.hwnd);
-        }
-        w.hwnd = nullptr;
+void D3DRenderer::ReleaseDib() {
+    if (memDC_ && oldBitmap_) {
+        SelectObject(memDC_, oldBitmap_);
+        oldBitmap_ = nullptr;
     }
-    windows.clear();
+    if (dibBitmap_) {
+        DeleteObject(dibBitmap_);
+        dibBitmap_ = nullptr;
+    }
+    dibBits_ = nullptr;
+    dibW_ = 0;
+    dibH_ = 0;
+    smallDemandSinceMs_ = 0;
 }
 
-bool D3DRenderer::InitializeDeviceOnly() {
-    deviceLost_ = false;
-    return CreateDeviceAndPipeline();
-}
-
-void D3DRenderer::Shutdown() {
-    DetachMonitors();
-    rastState_.Reset();
-    blendState_.Reset();
-    frameCB_.Reset();
-    ps_.Reset();
-    vs_.Reset();
-    dcompDevice_.Reset();
-    context_.Reset();
-    device_.Reset();
-    dxgiFactory_.Reset();
-    deviceLost_ = false;
-}
-
-bool D3DRenderer::CreateDeviceAndPipeline() {
-    HRESULT hr = CreateDXGIFactory2(0, IID_PPV_ARGS(&dxgiFactory_));
-    if (FAILED(hr)) return false;
-
-    const D3D_FEATURE_LEVEL levels[] = {
-        D3D_FEATURE_LEVEL_11_1,
-        D3D_FEATURE_LEVEL_11_0,
-        D3D_FEATURE_LEVEL_10_1,
-        D3D_FEATURE_LEVEL_10_0
-    };
-    D3D_FEATURE_LEVEL actualLevel{};
-    UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
-
-    hr = D3D11CreateDevice(
-        nullptr,
-        D3D_DRIVER_TYPE_HARDWARE,
-        nullptr,
-        flags,
-        levels,
-        static_cast<UINT>(std::size(levels)),
-        D3D11_SDK_VERSION,
-        &device_,
-        &actualLevel,
-        &context_);
-    if (FAILED(hr)) {
-        hr = D3D11CreateDevice(
-            nullptr,
-            D3D_DRIVER_TYPE_WARP,
-            nullptr,
-            flags,
-            levels,
-            static_cast<UINT>(std::size(levels)),
-            D3D11_SDK_VERSION,
-            &device_,
-            &actualLevel,
-            &context_);
-        if (FAILED(hr)) return false;
-    }
-
-    ComPtr<IDXGIDevice1> dxgiDevice1;
-    if (SUCCEEDED(device_.As(&dxgiDevice1))) {
-        dxgiDevice1->SetMaximumFrameLatency(1);
-    }
-
-    ComPtr<IDXGIDevice> dxgiDevice;
-    hr = device_.As(&dxgiDevice);
-    if (FAILED(hr)) return false;
-
-    hr = DCompositionCreateDevice(dxgiDevice.Get(), IID_PPV_ARGS(&dcompDevice_));
-    if (FAILED(hr)) return false;
-
-    if (!vsBlob_ || !psBlob_) {
-        ComPtr<ID3DBlob> errBlob;
-        UINT compileFlags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3;
-        const std::string hlslSrc = GetFluidCursorHLSL();
-
-        hr = D3DCompile(
-            hlslSrc.c_str(),
-            hlslSrc.size(),
-            "FluidCursor.hlsl",
-            nullptr,
-            nullptr,
-            "VSMain",
-            "vs_4_0",
-            compileFlags,
-            0,
-            &vsBlob_,
-            &errBlob);
-        if (FAILED(hr)) {
-            if (errBlob) {
-                OutputDebugStringA(static_cast<const char*>(errBlob->GetBufferPointer()));
-            }
-            vsBlob_.Reset();
-            return false;
-        }
-
-        errBlob.Reset();
-        hr = D3DCompile(
-            hlslSrc.c_str(),
-            hlslSrc.size(),
-            "FluidCursor.hlsl",
-            nullptr,
-            nullptr,
-            "PSMain",
-            "ps_4_0",
-            compileFlags,
-            0,
-            &psBlob_,
-            &errBlob);
-        if (FAILED(hr)) {
-            if (errBlob) {
-                OutputDebugStringA(static_cast<const char*>(errBlob->GetBufferPointer()));
-            }
-            psBlob_.Reset();
-            return false;
-        }
-    }
-
-    hr = device_->CreateVertexShader(vsBlob_->GetBufferPointer(), vsBlob_->GetBufferSize(), nullptr, &vs_);
-    if (FAILED(hr)) return false;
-
-    hr = device_->CreatePixelShader(psBlob_->GetBufferPointer(), psBlob_->GetBufferSize(), nullptr, &ps_);
-    if (FAILED(hr)) return false;
-
-    D3D11_BUFFER_DESC cbDesc{};
-    cbDesc.ByteWidth = sizeof(FrameCBData);
-    cbDesc.Usage = D3D11_USAGE_DYNAMIC;
-    cbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-    cbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-    hr = device_->CreateBuffer(&cbDesc, nullptr, &frameCB_);
-    if (FAILED(hr)) return false;
-
-    D3D11_BLEND_DESC bd{};
-    bd.RenderTarget[0].BlendEnable = TRUE;
-    bd.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
-    bd.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
-    bd.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
-    bd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
-    bd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
-    bd.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
-    bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
-    hr = device_->CreateBlendState(&bd, &blendState_);
-    if (FAILED(hr)) return false;
-
-    D3D11_RASTERIZER_DESC rd{};
-    rd.FillMode = D3D11_FILL_SOLID;
-    rd.CullMode = D3D11_CULL_NONE;
-    rd.DepthClipEnable = FALSE;
-    rd.ScissorEnable = TRUE;
-    hr = device_->CreateRasterizerState(&rd, &rastState_);
-    if (FAILED(hr)) return false;
-
-    return true;
-}
-
-void D3DRenderer::DetachMonitors() {
-    for (auto& m : monitors_) {
-        if (m.frameWaitable) {
-            CloseHandle(m.frameWaitable);
-            m.frameWaitable = nullptr;
-        }
-        if (m.dcompVisual) m.dcompVisual->SetContent(nullptr);
-        if (m.dcompTarget) m.dcompTarget->SetRoot(nullptr);
-        m.dcompVisual.Reset();
-        m.dcompTarget.Reset();
-        m.rtv.Reset();
-        m.swapChain.Reset();
-        m.hwnd = nullptr;
-    }
-    monitors_.clear();
-    if (dcompDevice_) {
-        dcompDevice_->Commit();
-    }
-}
-
-bool D3DRenderer::AttachMonitor(const MonitorWindowDesc& desc) {
-    const int width = desc.bounds.right - desc.bounds.left;
-    const int height = desc.bounds.bottom - desc.bounds.top;
-    if (width <= 0 || height <= 0 || !desc.hwnd || !IsWindow(desc.hwnd)) return false;
-
-    MonitorOverlay ov{};
-    ov.hMonitor = desc.hMonitor;
-    ov.bounds = desc.bounds;
-    ov.dpiScale = desc.dpiScale;
-    ov.refreshHz = desc.refreshHz;
-    ov.hwnd = desc.hwnd;
-
-    // FLIP_DISCARD + full-surface GPU Fast Clear (ClearRenderTargetView) + FRAME_LATENCY_WAITABLE_OBJECT:
-    //  1) Guarantees 100% of pixels outside our tight OBB cursor/trail are ALWAYS transparent (0,0,0,0),
-    //     eliminating FLIP_SEQUENTIAL + Present1 dirty-rect black-screen / "eraser" corruption on any GPU driver!
-    //  2) Preserves strict 1-frame low-end GPU backpressure, OBB pixel reduction, and 0% idle GPU sleep!
-    DXGI_SWAP_CHAIN_DESC1 scDesc{};
-    scDesc.Width = static_cast<UINT>(width);
-    scDesc.Height = static_cast<UINT>(height);
-    scDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-    scDesc.SampleDesc.Count = 1;
-    scDesc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    scDesc.BufferCount = 2;
-    scDesc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-    scDesc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
-    scDesc.Scaling = DXGI_SCALING_STRETCH;
-    scDesc.Flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
-
-    HRESULT hr = dxgiFactory_->CreateSwapChainForComposition(
-        device_.Get(), &scDesc, nullptr, &ov.swapChain);
-    if (FAILED(hr)) {
-        scDesc.Flags = 0;
-        hr = dxgiFactory_->CreateSwapChainForComposition(
-            device_.Get(), &scDesc, nullptr, &ov.swapChain);
-        if (FAILED(hr)) return false;
-    }
-
-    if (scDesc.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT) {
-        ComPtr<IDXGISwapChain2> sc2;
-        if (SUCCEEDED(ov.swapChain.As(&sc2))) {
-            sc2->SetMaximumFrameLatency(1);
-            ov.frameWaitable = sc2->GetFrameLatencyWaitableObject();
-        }
-    }
-
-    ComPtr<ID3D11Texture2D> backBuffer;
-    hr = ov.swapChain->GetBuffer(0, IID_PPV_ARGS(&backBuffer));
-    if (FAILED(hr)) {
-        if (ov.frameWaitable) CloseHandle(ov.frameWaitable);
-        return false;
-    }
-
-    hr = device_->CreateRenderTargetView(backBuffer.Get(), nullptr, &ov.rtv);
-    if (FAILED(hr)) {
-        if (ov.frameWaitable) CloseHandle(ov.frameWaitable);
-        return false;
-    }
-
-    hr = dcompDevice_->CreateTargetForHwnd(ov.hwnd, TRUE, &ov.dcompTarget);
-    if (FAILED(hr)) {
-        if (ov.frameWaitable) CloseHandle(ov.frameWaitable);
-        return false;
-    }
-
-    hr = dcompDevice_->CreateVisual(&ov.dcompVisual);
-    if (FAILED(hr)) {
-        if (ov.frameWaitable) CloseHandle(ov.frameWaitable);
-        return false;
-    }
-
-    hr = ov.dcompVisual->SetContent(ov.swapChain.Get());
-    if (FAILED(hr)) {
-        if (ov.frameWaitable) CloseHandle(ov.frameWaitable);
-        return false;
-    }
-
-    hr = ov.dcompTarget->SetRoot(ov.dcompVisual.Get());
-    if (FAILED(hr)) {
-        if (ov.frameWaitable) CloseHandle(ov.frameWaitable);
-        return false;
-    }
-
-    // Present an initial 100% transparent frame so DWM immediately binds a clean alpha=0 surface
-    const float clearColor[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-    if (ov.frameWaitable) WaitForSingleObject(ov.frameWaitable, 16);
-    context_->ClearRenderTargetView(ov.rtv.Get(), clearColor);
-    ov.swapChain->Present(0, 0);
-    dcompDevice_->Commit();
-
-    ov.hasDrawnContent = false;
-
-    monitors_.push_back(std::move(ov));
-    return true;
-}
-
-bool D3DRenderer::AttachMonitors(const std::vector<MonitorWindowDesc>& windows) {
-    DetachMonitors();
-    if (!device_ || !dcompDevice_) return false;
-
-    bool anyOk = false;
-    for (const auto& desc : windows) {
-        if (AttachMonitor(desc)) {
-            anyOk = true;
-        }
-    }
-    return anyOk;
-}
-
-bool D3DRenderer::HandleDeviceLostIfNeeded(const std::vector<MonitorWindowDesc>& windows) {
-    if (!device_) return false;
-    if (!deviceLost_ && device_->GetDeviceRemovedReason() == S_OK) {
+bool D3DRenderer::EnsureDibCapacity(int reqW, int reqH) {
+    if (!memDC_ || reqW <= 0 || reqH <= 0) return false;
+    if (dibBitmap_ && dibBits_ && reqW <= dibW_ && reqH <= dibH_) {
         return true;
     }
 
-    Shutdown();
-    if (!CreateDeviceAndPipeline()) return false;
-    return AttachMonitors(windows);
+    // Determine 64px-aligned dimensions strictly obeying dibW * dibH <= kMaxDibPixels (<= 4.0 MiB!)
+    int nextW = std::min(kMaxDibSide, AlignUp64(std::max(reqW, kBaseDibSide)));
+    int maxAlignedH = (kMaxDibPixels / nextW) & ~63;
+    if (maxAlignedH < 64) maxAlignedH = 64;
+    int nextH = std::min(std::min(kMaxDibSide, maxAlignedH), AlignUp64(std::max(reqH, kBaseDibSide)));
+
+    ReleaseDib();
+
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = nextW;
+    bi.bmiHeader.biHeight = -nextH; // top-down 32bpp BGRA
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+
+    void* bits = nullptr;
+    HBITMAP bmp = CreateDIBSection(memDC_, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!bmp || !bits) {
+        if (bmp) DeleteObject(bmp);
+        return false;
+    }
+    oldBitmap_ = SelectObject(memDC_, bmp);
+    dibBitmap_ = bmp;
+    dibBits_ = static_cast<uint8_t*>(bits);
+    dibW_ = nextW;
+    dibH_ = nextH;
+    std::memset(dibBits_, 0, static_cast<size_t>(dibW_) * static_cast<size_t>(dibH_) * 4u);
+    return true;
 }
 
-void D3DRenderer::FillConstantBuffer(
-    FrameCBData& cb,
-    float originX,
-    float originY,
-    float width,
-    float height,
-    const MotionSnapshot& snap,
-    const AppConfig& cfg,
-    bool showArrow) const {
-
-    std::memset(&cb, 0, sizeof(cb));
-    ThemeColors theme = cfg.ResolveTheme();
-
-    cb.viewportOriginSize[0] = originX;
-    cb.viewportOriginSize[1] = originY;
-    cb.viewportOriginSize[2] = width;
-    cb.viewportOriginSize[3] = height;
-
-    bool hasCustomCorners = (std::abs(snap.quadCorners[1][0] - snap.quadCorners[0][0]) > 0.5f ||
-                             std::abs(snap.quadCorners[2][1] - snap.quadCorners[0][1]) > 0.5f ||
-                             std::abs(snap.quadCorners[1][1] - snap.quadCorners[0][1]) > 0.5f);
-    if (hasCustomCorners) {
-        cb.quadCorners01[0] = snap.quadCorners[0][0] - originX;
-        cb.quadCorners01[1] = snap.quadCorners[0][1] - originY;
-        cb.quadCorners01[2] = snap.quadCorners[1][0] - originX;
-        cb.quadCorners01[3] = snap.quadCorners[1][1] - originY;
-        cb.quadCorners23[0] = snap.quadCorners[2][0] - originX;
-        cb.quadCorners23[1] = snap.quadCorners[2][1] - originY;
-        cb.quadCorners23[2] = snap.quadCorners[3][0] - originX;
-        cb.quadCorners23[3] = snap.quadCorners[3][1] - originY;
-    } else {
-        float x0 = std::clamp(snap.minX - originX, 0.0f, width);
-        float y0 = std::clamp(snap.minY - originY, 0.0f, height);
-        float x1 = std::clamp(snap.maxX - originX, 0.0f, width);
-        float y1 = std::clamp(snap.maxY - originY, 0.0f, height);
-        cb.quadCorners01[0] = x0; cb.quadCorners01[1] = y0;
-        cb.quadCorners01[2] = x1; cb.quadCorners01[3] = y0;
-        cb.quadCorners23[0] = x0; cb.quadCorners23[1] = y1;
-        cb.quadCorners23[2] = x1; cb.quadCorners23[3] = y1;
-    }
-
-    if (snap.trailMaxX > snap.trailMinX && snap.trailMaxY > snap.trailMinY) {
-        cb.trailBounds[0] = snap.trailMinX - originX;
-        cb.trailBounds[1] = snap.trailMinY - originY;
-        cb.trailBounds[2] = snap.trailMaxX - originX;
-        cb.trailBounds[3] = snap.trailMaxY - originY;
-    } else {
-        cb.trailBounds[0] = 0.0f;
-        cb.trailBounds[1] = 0.0f;
-        cb.trailBounds[2] = width;
-        cb.trailBounds[3] = height;
-    }
-
-    cb.headState[0] = snap.headX - originX;
-    cb.headState[1] = snap.headY - originY;
-    cb.headState[2] = snap.morph;
-    cb.headState[3] = snap.arrowAngle;
-
-    float widthMult = 1.0f;
-    if (cfg.trailStyle == TrailStyle::Minimal) widthMult = 0.62f;
-    else if (cfg.trailStyle == TrailStyle::Neon) widthMult = 1.08f;
-    else if (cfg.trailStyle == TrailStyle::Beads) widthMult = 0.92f;
-    else if (cfg.trailStyle == TrailStyle::Fluid) widthMult = 1.12f;
-
-    cb.geomParams[0] = cfg.arrowSize * snap.dpiScale;
-    cb.geomParams[1] = (cfg.trailWidth * 0.5f * widthMult) * snap.dpiScale;
-    cb.geomParams[2] = snap.dpiScale;
-    cb.geomParams[3] = showArrow ? 1.0f : 0.0f;
-
-    cb.clickState[0] = snap.clickScale;
-    cb.clickState[1] = snap.clickPulse;
-    cb.clickState[2] = snap.clickX - originX;
-    cb.clickState[3] = snap.clickY - originY;
-
-    const float peakOpacity = std::clamp(cfg.trailOpacity * theme.trailAlphaScale, 0.04f, 0.98f);
-    cb.styleParams[0] = peakOpacity;
-    cb.styleParams[1] = theme.glowBoost;
-    const size_t nodeCount = std::min(snap.trail.size(), MotionEngine::kMaxShaderTrailPoints);
-    cb.styleParams[2] = static_cast<float>(nodeCount);
-    cb.styleParams[3] = std::clamp(snap.masterOpacity, 0.0f, 1.0f);
-
-    cb.shapeState[0] = static_cast<float>(snap.prevShape);
-    cb.shapeState[1] = static_cast<float>(snap.currShape);
-    cb.shapeState[2] = snap.shapeBlend;
-    cb.shapeState[3] = snap.curveSpin;
-
-    cb.variantParams[0] = static_cast<float>(static_cast<int>(cfg.cursorStyle));
-    cb.variantParams[1] = static_cast<float>(static_cast<int>(cfg.trailStyle));
-    cb.variantParams[2] = snap.timeSec;
-    // Continue warming past full morph. Use logical speed so DPI and shutter
-    // duration don't change the palette, even after the shape has saturated.
-    const float range = std::max(1.0f, cfg.morphFullSpeed - cfg.morphStartSpeed);
-    const float t = std::clamp((snap.speedDip - cfg.morphStartSpeed) / (2.0f * range), 0.0f, 1.0f);
-    cb.variantParams[3] = cfg.speedColors ? t * t * (3.0f - 2.0f * t) : 0.0f;
-
-    cb.arrowFillColor[0] = theme.arrowFill.r;
-    cb.arrowFillColor[1] = theme.arrowFill.g;
-    cb.arrowFillColor[2] = theme.arrowFill.b;
-    cb.arrowFillColor[3] = theme.arrowFill.a;
-
-    cb.arrowRimColor[0] = theme.arrowRim.r;
-    cb.arrowRimColor[1] = theme.arrowRim.g;
-    cb.arrowRimColor[2] = theme.arrowRim.b;
-    cb.arrowRimColor[3] = theme.arrowRim.a;
-
-    cb.arrowShadowColor[0] = theme.arrowShadow.r;
-    cb.arrowShadowColor[1] = theme.arrowShadow.g;
-    cb.arrowShadowColor[2] = theme.arrowShadow.b;
-    cb.arrowShadowColor[3] = theme.arrowShadow.a;
-
-    cb.trailCoreColor[0] = theme.trailCore.r;
-    cb.trailCoreColor[1] = theme.trailCore.g;
-    cb.trailCoreColor[2] = theme.trailCore.b;
-    cb.trailCoreColor[3] = theme.trailCore.a;
-
-    cb.trailEdgeColor[0] = theme.trailEdge.r;
-    cb.trailEdgeColor[1] = theme.trailEdge.g;
-    cb.trailEdgeColor[2] = theme.trailEdge.b;
-    cb.trailEdgeColor[3] = theme.trailEdge.a;
-
-    // Use the spline tangent rather than the cursor's lagging recovery angle.
-    if (cfg.slashEffect && snap.slash > 0.0f && nodeCount >= 2) {
-        const float dx = snap.trail[0].x - snap.trail[1].x;
-        const float dy = snap.trail[0].y - snap.trail[1].y;
-        const float len = std::hypot(dx, dy);
-        if (len > 0.001f) {
-            cb.slashParams[0] = dx / len;
-            cb.slashParams[1] = dy / len;
-            cb.slashParams[2] = snap.slash;
-        }
-    }
-
-    for (size_t i = 0; i < nodeCount; ++i) {
-        cb.trailNodes[i][0] = snap.trail[i].x - originX;
-        cb.trailNodes[i][1] = snap.trail[i].y - originY;
-        cb.trailNodes[i][2] = snap.trail[i].radius;
-        cb.trailNodes[i][3] = snap.trail[i].alpha;
-    }
-    for (size_t i = 0; i < snap.sparks.size() && i < MotionEngine::kMaxSparks; ++i) {
-        const auto& spark = snap.sparks[i];
-        cb.sparkSegments[i][0] = spark.x - originX;
-        cb.sparkSegments[i][1] = spark.y - originY;
-        cb.sparkSegments[i][2] = spark.dx;
-        cb.sparkSegments[i][3] = spark.dy;
-        cb.sparkStyles[i][0] = spark.radius;
-        cb.sparkStyles[i][1] = spark.alpha;
+void D3DRenderer::TrimIdleMemory() {
+    if (dibBitmap_ && (dibW_ > kBaseDibSide || dibH_ > kBaseDibSide)) {
+        ReleaseDib();
+        EnsureDibCapacity(kBaseDibSide, kBaseDibSide);
     }
 }
 
-static UINT InstanceCount(const MotionSnapshot& snap) {
-    return 1u + static_cast<UINT>(std::min(snap.sparks.size(), MotionEngine::kMaxSparks));
+void D3DRenderer::SubmitTransparentOneByOne() {
+    if (!overlayHwnd_ || !IsWindow(overlayHwnd_) || !memDC_ || !dibBits_) return;
+    dibBits_[0] = dibBits_[1] = dibBits_[2] = dibBits_[3] = 0;
+
+    POINT ptDst{
+        monitors_.empty() ? 0 : monitors_[0].bounds.left,
+        monitors_.empty() ? 0 : monitors_[0].bounds.top
+    };
+    POINT ptSrc{ 0, 0 };
+    SIZE sz{ 1, 1 };
+    BLENDFUNCTION bf{};
+    bf.BlendOp = AC_SRC_OVER;
+    bf.SourceConstantAlpha = 255;
+    bf.AlphaFormat = AC_SRC_ALPHA;
+    UpdateLayeredWindow(overlayHwnd_, screenDC_, &ptDst, &sz, memDC_, &ptSrc, 0, &bf, ULW_ALPHA);
+    hasDrawnContent_ = false;
+    committedBlank_ = true;
+    staticCache_.valid = false;
+}
+
+void D3DRenderer::DestroyOverlayWindow() {
+    ReleaseDib();
+    if (memDC_) {
+        DeleteDC(memDC_);
+        memDC_ = nullptr;
+    }
+    if (screenDC_) {
+        ReleaseDC(nullptr, screenDC_);
+        screenDC_ = nullptr;
+    }
+    if (overlayHwnd_ && IsWindow(overlayHwnd_)) {
+        RemovePropW(overlayHwnd_, L"NonRudeHWND");
+        DestroyWindow(overlayHwnd_);
+    }
+    overlayHwnd_ = nullptr;
+    hasDrawnContent_ = false;
+    committedBlank_ = false;
+    staticCache_.valid = false;
+}
+
+void D3DRenderer::Shutdown() {
+    DestroyOverlayWindow();
+    monitors_.clear();
 }
 
 bool D3DRenderer::RenderFrame(
@@ -809,118 +600,214 @@ bool D3DRenderer::RenderFrame(
     bool visible,
     bool forceSubmit) {
 
-    if (!device_ || !context_ || monitors_.empty()) return true;
-
-    const float clearColor[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-    bool anyPresented = false;
-    bool anySkippedForBackpressure = false;
+    (void)forceSubmit;
+    if (!overlayHwnd_ || !IsWindow(overlayHwnd_) || !memDC_) return true;
 
     const bool hasAnything = visible &&
                              (snap.masterOpacity > 0.002f) &&
                              (showArrow || !snap.trail.empty() || !snap.sparks.empty() || snap.clickPulse > 0.001f);
 
-    for (auto& m : monitors_) {
-        const LONG widthL = m.bounds.right - m.bounds.left;
-        const LONG heightL = m.bounds.bottom - m.bounds.top;
-        const float originX = static_cast<float>(m.bounds.left);
-        const float originY = static_cast<float>(m.bounds.top);
-        const float width = static_cast<float>(widthL);
-        const float height = static_cast<float>(heightL);
-
-        bool overlaps = hasAnything &&
-            (snap.maxX > originX) && (snap.minX < originX + width) &&
-            (snap.maxY > originY) && (snap.minY < originY + height);
-
-        if (!overlaps && !m.hasDrawnContent) {
-            continue;
+    if (!hasAnything) {
+        if (hasDrawnContent_ || !committedBlank_) {
+            SubmitTransparentOneByOne();
         }
+        return true;
+    }
 
-        if (m.frameWaitable) {
-            DWORD waitMs = forceSubmit ? 10 : 1;
-            if (WaitForSingleObject(m.frameWaitable, waitMs) == WAIT_TIMEOUT && !forceSubmit) {
-                anySkippedForBackpressure = true;
-                continue;
+    // Clamp dirty rect against virtual bounds (respecting 1px auto-hide taskbar inset on single-monitor spans)
+    RECT clampBounds = virtualBounds_;
+    if (!monitors_.empty()) {
+        POINT headPt{ static_cast<LONG>(std::lround(snap.headX)), static_cast<LONG>(std::lround(snap.headY)) };
+        for (const auto& m : monitors_) {
+            if (PtInRect(&m.rawBounds, headPt)) {
+                // If entire dirty rect lies within this single monitor, preserve its exact 1px safe inset
+                if (snap.minX >= static_cast<float>(m.rawBounds.left) - 4.0f &&
+                    snap.maxX <= static_cast<float>(m.rawBounds.right) + 4.0f &&
+                    snap.minY >= static_cast<float>(m.rawBounds.top) - 4.0f &&
+                    snap.maxY <= static_cast<float>(m.rawBounds.bottom) + 4.0f) {
+                    clampBounds = m.bounds;
+                }
+                break;
             }
-        }
-
-        RECT currRect{};
-        if (overlaps) {
-            currRect.left   = static_cast<LONG>(std::floor(snap.minX - originX)) - 2;
-            currRect.top    = static_cast<LONG>(std::floor(snap.minY - originY)) - 2;
-            currRect.right  = static_cast<LONG>(std::ceil(snap.maxX - originX)) + 2;
-            currRect.bottom = static_cast<LONG>(std::ceil(snap.maxY - originY)) + 2;
-            currRect = ClampRectToSize(currRect, widthL, heightL);
-            if (!IsValidRect(currRect)) {
-                overlaps = false;
-            }
-        }
-
-        // 1. Hardware Fast Clear the full swapchain backbuffer to 100% transparent (0,0,0,0)
-        //    (Eliminates any partial-clear / driver black-screen "eraser" artifacts across all GPUs!)
-        context_->ClearRenderTargetView(m.rtv.Get(), clearColor);
-
-        // 2. Draw tight OBB quad inside hardware-scissored bounds
-        if (overlaps) {
-            ID3D11RenderTargetView* rtvs[] = { m.rtv.Get() };
-            context_->OMSetRenderTargets(1, rtvs, nullptr);
-
-            D3D11_VIEWPORT vp{ 0.0f, 0.0f, width, height, 0.0f, 1.0f };
-            context_->RSSetViewports(1, &vp);
-
-            D3D11_RECT scissor{ currRect.left, currRect.top, currRect.right, currRect.bottom };
-            context_->RSSetScissorRects(1, &scissor);
-
-            FrameCBData cb{};
-            FillConstantBuffer(cb, originX, originY, width, height, snap, cfg, showArrow);
-
-            D3D11_MAPPED_SUBRESOURCE mapped{};
-            if (SUCCEEDED(context_->Map(frameCB_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
-                std::memcpy(mapped.pData, &cb, sizeof(cb));
-                context_->Unmap(frameCB_.Get(), 0);
-            }
-
-            ID3D11Buffer* cbs[] = { frameCB_.Get() };
-            context_->VSSetShader(vs_.Get(), nullptr, 0);
-            context_->VSSetConstantBuffers(0, 1, cbs);
-            context_->PSSetShader(ps_.Get(), nullptr, 0);
-            context_->PSSetConstantBuffers(0, 1, cbs);
-
-            float blendFactor[4] = { 0, 0, 0, 0 };
-            context_->OMSetBlendState(blendState_.Get(), blendFactor, 0xFFFFFFFF);
-            context_->RSSetState(rastState_.Get());
-            context_->IASetInputLayout(nullptr);
-            context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-            context_->DrawInstanced(4, InstanceCount(snap), 0, 0);
-        }
-
-        // 3. Present clean full frame via FLIP_DISCARD (non-blocking)
-        HRESULT hr = m.swapChain->Present(0, DXGI_PRESENT_DO_NOT_WAIT);
-        if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
-            deviceLost_ = true;
-            return false;
-        }
-        if (SUCCEEDED(hr)) {
-            m.hasDrawnContent = overlaps;
-            anyPresented = true;
-        } else if (hr == DXGI_ERROR_WAS_STILL_DRAWING) {
-            m.hasDrawnContent = true;
-            anySkippedForBackpressure = true;
         }
     }
 
-    if (anyPresented && dcompDevice_) {
-        HRESULT hr = dcompDevice_->Commit();
-        if (hr == DXGI_ERROR_DEVICE_REMOVED) {
-            deviceLost_ = true;
-            return false;
+    LONG x0 = std::max(clampBounds.left,   static_cast<LONG>(std::floor(snap.minX)) - 2);
+    LONG y0 = std::max(clampBounds.top,    static_cast<LONG>(std::floor(snap.minY)) - 2);
+    LONG x1 = std::min(clampBounds.right,  static_cast<LONG>(std::ceil(snap.maxX)) + 2);
+    LONG y1 = std::min(clampBounds.bottom, static_cast<LONG>(std::ceil(snap.maxY)) + 2);
+    if (x1 <= x0 || y1 <= y0) {
+        if (hasDrawnContent_ || !committedBlank_) {
+            SubmitTransparentOneByOne();
+        }
+        return true;
+    }
+
+    // Enforce hard DIB memory cap (<= 4.0 MiB, max side 1536px) with HEAD-ANCHORED cropping
+    // so extreme 4K/multi-monitor flicks NEVER clip the cursor head itself!
+    auto cropToAnchor = [](LONG& a0, LONG& a1, LONG anchor, LONG maxLen) {
+        if (a1 - a0 <= maxLen) return;
+        const LONG distLeft = anchor - a0;
+        const LONG distRight = a1 - anchor;
+        if (distLeft <= distRight) {
+            // Head is closer to a0: keep a0 side, trim far tail at a1
+            if (distLeft > maxLen / 2) {
+                a0 = anchor - maxLen / 2;
+            }
+            a1 = a0 + maxLen;
+        } else {
+            // Head is closer to a1: keep a1 side, trim far tail at a0
+            if (distRight > maxLen / 2) {
+                a1 = anchor + maxLen / 2;
+            }
+            a0 = a1 - maxLen;
+        }
+    };
+
+    const LONG headX = std::clamp(static_cast<LONG>(std::lround(snap.headX)), x0, x1);
+    const LONG headY = std::clamp(static_cast<LONG>(std::lround(snap.headY)), y0, y1);
+    const LONG minHeadSpan = std::max<LONG>(160, static_cast<LONG>(std::ceil(cfg.arrowSize * snap.dpiScale * snap.clickScale * 3.4f)));
+
+    cropToAnchor(x0, x1, headX, kMaxDibSide);
+    cropToAnchor(y0, y1, headY, kMaxDibSide);
+
+    int w = static_cast<int>(x1 - x0);
+    int h = static_cast<int>(y1 - y0);
+
+    // Ensure 64px-aligned DIB allocation obeys dibW * dibH <= kMaxDibPixels (<= 4.0 MiB)
+    int alignedW = std::min(kMaxDibSide, AlignUp64(std::max(w, kBaseDibSide)));
+    int maxAllowedH = std::min(kMaxDibSide, (kMaxDibPixels / alignedW) & ~63);
+    if (maxAllowedH < 64) maxAllowedH = 64;
+
+    if (h > maxAllowedH) {
+        // Prefer shrinking the longer axis toward head while keeping at least minHeadSpan on both axes
+        if (w > h && h <= kMaxDibSide) {
+            int targetH = std::min(h, kMaxDibSide);
+            int alignedH = AlignUp64(std::max(targetH, kBaseDibSide));
+            int maxAllowedW = std::min(kMaxDibSide, (kMaxDibPixels / alignedH) & ~63);
+            if (maxAllowedW >= minHeadSpan) {
+                cropToAnchor(x0, x1, headX, maxAllowedW);
+                w = static_cast<int>(x1 - x0);
+                alignedW = std::min(kMaxDibSide, AlignUp64(std::max(w, kBaseDibSide)));
+                maxAllowedH = std::min(kMaxDibSide, (kMaxDibPixels / alignedW) & ~63);
+            }
+        }
+        if (h > maxAllowedH) {
+            cropToAnchor(y0, y1, headY, maxAllowedH);
+            h = static_cast<int>(y1 - y0);
         }
     }
-    return !anySkippedForBackpressure;
+
+    // Active-period eager shrink: if DIB grew > 512x512 during a huge flick and recent frames for >=0.8s
+    // all fit inside 256x256, shrink immediately without waiting for 5s full idle!
+    if (dibW_ > 512 || dibH_ > 512) {
+        const ULONGLONG nowMs = GetTickCount64();
+        if (w <= kBaseDibSide && h <= kBaseDibSide) {
+            if (smallDemandSinceMs_ == 0) {
+                smallDemandSinceMs_ = nowMs;
+            } else if (nowMs - smallDemandSinceMs_ >= 800) {
+                ReleaseDib();
+            }
+        } else {
+            smallDemandSinceMs_ = 0;
+        }
+    } else {
+        smallDemandSinceMs_ = 0;
+    }
+
+    if (!EnsureDibCapacity(w, h)) {
+        return false;
+    }
+    w = std::min(w, dibW_);
+    h = std::min(h, dibH_);
+
+    // Zero-rasterization move-only fast path for everyday slow aiming/hovering (morph==0, no trail/sparks/click)
+    const bool staticEligible =
+        showArrow &&
+        snap.morph == 0.0f &&
+        snap.trail.empty() &&
+        snap.sparks.empty() &&
+        snap.clickPulse == 0.0f &&
+        snap.shapeBlend >= 0.999f &&
+        snap.masterOpacity >= 0.999f &&
+        !IsAnimatedCursorShape(static_cast<CursorShape>(snap.currShape));
+
+    const float relHeadX = snap.headX - static_cast<float>(x0);
+    const float relHeadY = snap.headY - static_cast<float>(y0);
+
+    if (staticEligible && hasDrawnContent_ && staticCache_.valid &&
+        staticCache_.currShape == snap.currShape &&
+        staticCache_.cursorStyle == cfg.cursorStyle &&
+        staticCache_.trailStyle == cfg.trailStyle &&
+        staticCache_.preset == cfg.preset &&
+        staticCache_.arrowSize == cfg.arrowSize &&
+        staticCache_.arrowOpacity == cfg.arrowOpacity &&
+        staticCache_.glowStrength == cfg.glowStrength &&
+        staticCache_.dpiScale == snap.dpiScale &&
+        staticCache_.clickScale == snap.clickScale &&
+        staticCache_.arrowAngle == snap.arrowAngle &&
+        staticCache_.w == w &&
+        staticCache_.h == h &&
+        staticCache_.relHeadX == relHeadX &&
+        staticCache_.relHeadY == relHeadY &&
+        staticCache_.customColorHex == cfg.customColorHex &&
+        staticCache_.customAccentHex == cfg.customAccentHex &&
+        staticCache_.customTrailHex == cfg.customTrailHex) {
+        POINT ptDst{ x0, y0 };
+        UpdateLayeredWindow(overlayHwnd_, nullptr, &ptDst, nullptr, nullptr, nullptr, 0, nullptr, 0);
+        return true;
+    }
+
+    RasterTarget target{};
+    target.bgra = dibBits_;
+    target.width = w;
+    target.height = h;
+    target.strideBytes = dibW_ * 4;
+    target.originX = static_cast<float>(x0);
+    target.originY = static_cast<float>(y0);
+    target.clearBeforeDraw = true;
+
+    rasterizer_.RenderToBuffer(target, snap, cfg, showArrow);
+
+    POINT ptDst{ x0, y0 };
+    POINT ptSrc{ 0, 0 };
+    SIZE sz{ w, h };
+    BLENDFUNCTION bf{};
+    bf.BlendOp = AC_SRC_OVER;
+    bf.SourceConstantAlpha = 255;
+    bf.AlphaFormat = AC_SRC_ALPHA;
+    UpdateLayeredWindow(overlayHwnd_, screenDC_, &ptDst, &sz, memDC_, &ptSrc, 0, &bf, ULW_ALPHA);
+
+    hasDrawnContent_ = true;
+    committedBlank_ = false;
+    if (staticEligible) {
+        staticCache_.valid = true;
+        staticCache_.currShape = snap.currShape;
+        staticCache_.cursorStyle = cfg.cursorStyle;
+        staticCache_.trailStyle = cfg.trailStyle;
+        staticCache_.preset = cfg.preset;
+        staticCache_.arrowSize = cfg.arrowSize;
+        staticCache_.arrowOpacity = cfg.arrowOpacity;
+        staticCache_.glowStrength = cfg.glowStrength;
+        staticCache_.dpiScale = snap.dpiScale;
+        staticCache_.clickScale = snap.clickScale;
+        staticCache_.arrowAngle = snap.arrowAngle;
+        staticCache_.w = w;
+        staticCache_.h = h;
+        staticCache_.relHeadX = relHeadX;
+        staticCache_.relHeadY = relHeadY;
+        staticCache_.customColorHex = cfg.customColorHex;
+        staticCache_.customAccentHex = cfg.customAccentHex;
+        staticCache_.customTrailHex = cfg.customTrailHex;
+    } else {
+        staticCache_.valid = false;
+    }
+    return true;
 }
 
 float D3DRenderer::GetDpiScaleAt(POINT pt) const {
     for (const auto& m : monitors_) {
-        if (PtInRect(&m.bounds, pt)) {
+        if (PtInRect(&m.rawBounds, pt)) {
             return m.dpiScale;
         }
     }
@@ -929,7 +816,7 @@ float D3DRenderer::GetDpiScaleAt(POINT pt) const {
 
 float D3DRenderer::GetRefreshHzAt(POINT pt) const {
     for (const auto& m : monitors_) {
-        if (PtInRect(&m.bounds, pt)) {
+        if (PtInRect(&m.rawBounds, pt)) {
             return m.refreshHz;
         }
     }
@@ -938,16 +825,218 @@ float D3DRenderer::GetRefreshHzAt(POINT pt) const {
 
 std::vector<HWND> D3DRenderer::GetOverlayWindows() const {
     std::vector<HWND> out;
-    out.reserve(monitors_.size());
-    for (const auto& m : monitors_) {
-        if (m.hwnd) out.push_back(m.hwnd);
+    if (overlayHwnd_ && IsWindow(overlayHwnd_)) {
+        out.push_back(overlayHwnd_);
     }
     return out;
 }
 
-bool D3DRenderer::RenderVerificationSheet(const std::wstring& outPngPath, const AppConfig& baseCfg) {
-    if (!device_ || !context_) return false;
+bool D3DRenderer::BuildCustomHardwareCursors(
+    const AppConfig& cfg,
+    float dpiScale,
+    std::array<HCURSOR, 16>& outCursors,
+    std::array<POINT, 16>& outHotspots,
+    std::array<HardwareCursorBakeMetrics, 16>* outMetrics,
+    const std::wstring* debugPreviewPngPath) {
 
+    const float safeScale = std::clamp(dpiScale, 0.20f, 4.0f);
+    constexpr int kMaxDim = 128;
+
+    std::array<HCURSOR, 16> tempCursors{};
+    std::array<POINT, 16> tempHotspots{};
+    std::array<HardwareCursorBakeMetrics, 16> tempMetrics{};
+
+    auto cleanupTemp = [&]() {
+        for (auto& h : tempCursors) {
+            if (h) {
+                DestroyCursor(h);
+                h = nullptr;
+            }
+        }
+    };
+
+    const bool wantPreview = (debugPreviewPngPath != nullptr && !debugPreviewPngPath->empty());
+    constexpr UINT kCellSize = 144;
+    constexpr UINT kPreviewW = kCellSize * 4;
+    constexpr UINT kPreviewH = kCellSize * 4;
+    std::vector<uint8_t> previewImg;
+    if (wantPreview) {
+        previewImg.resize(kPreviewW * kPreviewH * 4u, 255u);
+        for (UINT y = 0; y < kPreviewH; ++y) {
+            for (UINT x = 0; x < kPreviewW; ++x) {
+                UINT lx = x % kCellSize;
+                UINT ly = y % kCellSize;
+                bool border = (lx == 0 || ly == 0);
+                bool lightHalf = (lx + ly > kCellSize);
+                uint8_t bgB = border ? 90 : (lightHalf ? 242 : 24);
+                uint8_t bgG = border ? 96 : (lightHalf ? 238 : 22);
+                uint8_t bgR = border ? 104 : (lightHalf ? 236 : 20);
+                size_t idx = (static_cast<size_t>(y) * kPreviewW + x) * 4u;
+                previewImg[idx + 0] = bgB;
+                previewImg[idx + 1] = bgG;
+                previewImg[idx + 2] = bgR;
+                previewImg[idx + 3] = 255;
+            }
+        }
+    }
+
+    std::vector<uint8_t> premulBuf(static_cast<size_t>(kMaxDim) * static_cast<size_t>(kMaxDim) * 4u, 0u);
+    std::vector<uint8_t> straightBuf(static_cast<size_t>(kMaxDim) * static_cast<size_t>(kMaxDim) * 4u, 0u);
+
+    for (size_t i = 0; i < 16; ++i) {
+        const CursorShape shape = static_cast<CursorShape>(i);
+        const ShapeNormBounds nb = ComputeNormalizedShapeBounds(shape, cfg.cursorStyle);
+
+        const float rawL = std::max(cfg.arrowSize * safeScale, 10.0f);
+        const float renderDpi = (safeScale >= 0.90f)
+            ? safeScale
+            : std::clamp(rawL / 20.0f, 0.55f, 0.90f);
+        const float rawPad = 7.0f * renderDpi;
+        float minX = nb.minX * rawL - rawPad;
+        float maxX = nb.maxX * rawL + rawPad;
+        float minY = nb.minY * rawL - rawPad;
+        float maxY = nb.maxY * rawL + rawPad;
+
+        const float rawNeedW = maxX - minX;
+        const float rawNeedH = maxY - minY;
+        const float rawReq = std::ceil(std::max(rawNeedW, rawNeedH)) + 2.0f;
+
+        const int dim = kMaxDim;
+        float bakeScale = 1.0f;
+        if (rawReq > static_cast<float>(kMaxDim)) {
+            bakeScale = static_cast<float>(kMaxDim - 2) / std::max(rawNeedW, rawNeedH);
+            minX *= bakeScale;
+            maxX *= bakeScale;
+            minY *= bakeScale;
+            maxY *= bakeScale;
+        }
+
+        const float finalL = rawL * bakeScale;
+        const float finalDpi = renderDpi * bakeScale;
+        const float needW = maxX - minX;
+        const float needH = maxY - minY;
+        const float extraX = std::max(0.0f, (static_cast<float>(dim) - needW) * 0.5f);
+        const float extraY = std::max(0.0f, (static_cast<float>(dim) - needH) * 0.5f);
+
+        int hotX = std::clamp(static_cast<int>(std::floor(-minX + extraX)), 0, dim - 1);
+        int hotY = std::clamp(static_cast<int>(std::floor(-minY + extraY)), 0, dim - 1);
+
+        if (i == 0) {
+            const int maxHotX = std::max(1, dim - 1 - static_cast<int>(std::ceil(std::max(0.0f, maxX))));
+            const int maxHotY = std::max(1, dim - 1 - static_cast<int>(std::ceil(std::max(0.0f, maxY))));
+            if (hotX < 8) hotX = std::min(8, maxHotX);
+            if (hotY < 8) hotY = std::min(8, maxHotY);
+            hotX = std::clamp(hotX, 1, dim - 1);
+            hotY = std::clamp(hotY, 1, dim - 1);
+        }
+
+        AppConfig bakeCfg = cfg;
+        bakeCfg.arrowSize = finalL / finalDpi;
+        bakeCfg.speedColors = false;
+        bakeCfg.slashEffect = false;
+        bakeCfg.sparkParticles = false;
+
+        MotionSnapshot snap{};
+        snap.dpiScale = finalDpi;
+        snap.timeSec = 0.65f;
+        snap.speedDip = 0.0f;
+        snap.headX = static_cast<float>(hotX) + 0.5f;
+        snap.headY = static_cast<float>(hotY) + 0.5f;
+        snap.arrowAngle = MotionEngine::kRestAngleRad;
+        snap.morph = 0.0f;
+        snap.clickScale = 1.0f;
+        snap.masterOpacity = 1.0f;
+        snap.prevShape = static_cast<int>(shape);
+        snap.currShape = static_cast<int>(shape);
+        snap.shapeBlend = 1.0f;
+        snap.curveSpin = 0.0f;
+
+        RasterTarget rt{};
+        rt.bgra = premulBuf.data();
+        rt.width = dim;
+        rt.height = dim;
+        rt.strideBytes = dim * 4;
+        rt.originX = 0.0f;
+        rt.originY = 0.0f;
+        rt.clearBeforeDraw = true;
+        rasterizer_.RenderToBuffer(rt, snap, bakeCfg, true);
+
+        const size_t pixelCount = static_cast<size_t>(dim) * static_cast<size_t>(dim);
+        for (size_t p = 0; p < pixelCount; ++p) {
+            const uint8_t bP = premulBuf[p * 4 + 0];
+            const uint8_t gP = premulBuf[p * 4 + 1];
+            const uint8_t rP = premulBuf[p * 4 + 2];
+            const uint8_t a  = premulBuf[p * 4 + 3];
+            if (a < 4) {
+                straightBuf[p * 4 + 0] = 0;
+                straightBuf[p * 4 + 1] = 0;
+                straightBuf[p * 4 + 2] = 0;
+                straightBuf[p * 4 + 3] = 0;
+            } else if (a == 255) {
+                straightBuf[p * 4 + 0] = bP;
+                straightBuf[p * 4 + 1] = gP;
+                straightBuf[p * 4 + 2] = rP;
+                straightBuf[p * 4 + 3] = 255;
+            } else {
+                straightBuf[p * 4 + 0] = static_cast<uint8_t>(std::min<int>(255, (static_cast<int>(bP) * 255 + a / 2) / a));
+                straightBuf[p * 4 + 1] = static_cast<uint8_t>(std::min<int>(255, (static_cast<int>(gP) * 255 + a / 2) / a));
+                straightBuf[p * 4 + 2] = static_cast<uint8_t>(std::min<int>(255, (static_cast<int>(rP) * 255 + a / 2) / a));
+                straightBuf[p * 4 + 3] = a;
+            }
+        }
+
+        HCURSOR hCur = CreateStraightAlphaHardwareCursor(dim, hotX, hotY, straightBuf.data());
+        if (!hCur) {
+            cleanupTemp();
+            return false;
+        }
+        tempCursors[i] = hCur;
+        tempHotspots[i] = { hotX, hotY };
+        tempMetrics[i] = { dim, { hotX, hotY }, bakeScale };
+
+        if (wantPreview) {
+            const UINT col = static_cast<UINT>(i % 4);
+            const UINT row = static_cast<UINT>(i / 4);
+            const UINT offX = col * kCellSize + (kCellSize - static_cast<UINT>(dim)) / 2;
+            const UINT offY = row * kCellSize + (kCellSize - static_cast<UINT>(dim)) / 2;
+            for (int y = 0; y < dim; ++y) {
+                for (int x = 0; x < dim; ++x) {
+                    const uint8_t* sp = straightBuf.data() + (static_cast<size_t>(y) * static_cast<size_t>(dim) + x) * 4u;
+                    const float a = static_cast<float>(sp[3]) / 255.0f;
+                    if (a <= 0.001f) continue;
+                    size_t dstIdx = (static_cast<size_t>(offY + y) * kPreviewW + (offX + x)) * 4u;
+                    previewImg[dstIdx + 0] = static_cast<uint8_t>(std::clamp(sp[0] * a + previewImg[dstIdx + 0] * (1.0f - a), 0.0f, 255.0f));
+                    previewImg[dstIdx + 1] = static_cast<uint8_t>(std::clamp(sp[1] * a + previewImg[dstIdx + 1] * (1.0f - a), 0.0f, 255.0f));
+                    previewImg[dstIdx + 2] = static_cast<uint8_t>(std::clamp(sp[2] * a + previewImg[dstIdx + 2] * (1.0f - a), 0.0f, 255.0f));
+                }
+            }
+            const UINT hx = offX + static_cast<UINT>(hotX);
+            const UINT hy = offY + static_cast<UINT>(hotY);
+            for (int d = -2; d <= 2; ++d) {
+                if (d == 0) continue;
+                UINT px = static_cast<UINT>(std::clamp<int>(static_cast<int>(hx) + d, 0, static_cast<int>(kPreviewW - 1)));
+                UINT py = static_cast<UINT>(std::clamp<int>(static_cast<int>(hy) + d, 0, static_cast<int>(kPreviewH - 1)));
+                size_t ix = (static_cast<size_t>(hy) * kPreviewW + px) * 4u;
+                size_t iy = (static_cast<size_t>(py) * kPreviewW + hx) * 4u;
+                previewImg[ix + 0] = 255; previewImg[ix + 1] = 220; previewImg[ix + 2] = 40;
+                previewImg[iy + 0] = 255; previewImg[iy + 1] = 220; previewImg[iy + 2] = 40;
+            }
+        }
+    }
+
+    if (wantPreview) {
+        SaveBGRA32ToPng(*debugPreviewPngPath, kPreviewW, kPreviewH, previewImg);
+    }
+
+    outCursors = tempCursors;
+    outHotspots = tempHotspots;
+    if (outMetrics) {
+        *outMetrics = tempMetrics;
+    }
+    return true;
+}
+
+bool D3DRenderer::RenderVerificationSheet(const std::wstring& outPngPath, const AppConfig& baseCfg) {
     const UINT cellW = 320;
     const UINT cellH = 220;
     const UINT cols = 4;
@@ -955,37 +1044,7 @@ bool D3DRenderer::RenderVerificationSheet(const std::wstring& outPngPath, const 
     const UINT totalW = cellW * cols;
     const UINT totalH = cellH * rows;
 
-    D3D11_TEXTURE2D_DESC td{};
-    td.Width = totalW;
-    td.Height = totalH;
-    td.MipLevels = 1;
-    td.ArraySize = 1;
-    td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-    td.SampleDesc.Count = 1;
-    td.Usage = D3D11_USAGE_DEFAULT;
-    td.BindFlags = D3D11_BIND_RENDER_TARGET;
-
-    ComPtr<ID3D11Texture2D> rtTex;
-    if (FAILED(device_->CreateTexture2D(&td, nullptr, &rtTex))) return false;
-    ComPtr<ID3D11RenderTargetView> rtv;
-    if (FAILED(device_->CreateRenderTargetView(rtTex.Get(), nullptr, &rtv))) return false;
-
-    D3D11_TEXTURE2D_DESC stageDesc = td;
-    stageDesc.Usage = D3D11_USAGE_STAGING;
-    stageDesc.BindFlags = 0;
-    stageDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-    ComPtr<ID3D11Texture2D> staging;
-    if (FAILED(device_->CreateTexture2D(&stageDesc, nullptr, &staging))) return false;
-
-    const float clearZero[4] = { 0, 0, 0, 0 };
-    ID3D11RenderTargetView* rtvs[] = { rtv.Get() };
-    context_->OMSetRenderTargets(1, rtvs, nullptr);
-    context_->ClearRenderTargetView(rtv.Get(), clearZero);
-
-    D3D11_VIEWPORT vp{ 0.0f, 0.0f, static_cast<float>(totalW), static_cast<float>(totalH), 0.0f, 1.0f };
-    context_->RSSetViewports(1, &vp);
-    D3D11_RECT scAll{ 0, 0, static_cast<LONG>(totalW), static_cast<LONG>(totalH) };
-    context_->RSSetScissorRects(1, &scAll);
+    std::vector<uint8_t> premul(static_cast<size_t>(totalW) * totalH * 4u, 0u);
 
     struct RowSpec {
         ThemePreset preset;
@@ -1028,15 +1087,22 @@ bool D3DRenderer::RenderVerificationSheet(const std::wstring& outPngPath, const 
             snap.morph = m;
             snap.clickScale = 1.0f;
             snap.masterOpacity = 1.0f;
-            snap.curveSpin = (r == 0 && c == 1) ? 0.85f : ((r == 1 && c == 1) ? -0.85f : 0.0f);
+            const bool isSpin = (cfg.morphAnimation == MorphAnimStyle::Spin);
+            snap.curveSpin = isSpin
+                ? ((r == 0 && c == 1) ? 0.85f : ((r == 1 && c == 1) ? -0.85f : 0.0f))
+                : 0.0f;
 
             const float travelAngle = -0.35f;
-            float orientBlend = std::clamp((m - 0.14f) / 0.42f, 0.0f, 1.0f);
-            orientBlend = orientBlend * orientBlend * (3.0f - 2.0f * orientBlend);
-            float delta = travelAngle - MotionEngine::kRestAngleRad;
-            while (delta > 3.14159265f) delta -= 6.2831853f;
-            while (delta < -3.14159265f) delta += 6.2831853f;
-            snap.arrowAngle = MotionEngine::kRestAngleRad + delta * orientBlend;
+            if (isSpin) {
+                float orientBlend = std::clamp((m - 0.14f) / 0.42f, 0.0f, 1.0f);
+                orientBlend = orientBlend * orientBlend * (3.0f - 2.0f * orientBlend);
+                float delta = travelAngle - MotionEngine::kRestAngleRad;
+                while (delta > 3.14159265f) delta -= 6.2831853f;
+                while (delta < -3.14159265f) delta += 6.2831853f;
+                snap.arrowAngle = MotionEngine::kRestAngleRad + delta * orientBlend;
+            } else {
+                snap.arrowAngle = MotionEngine::kRestAngleRad;
+            }
             snap.slash = (c == 3) ? 1.0f : (c == 2 ? 0.42f : 0.0f);
 
             if (m > 0.05f) {
@@ -1055,13 +1121,12 @@ bool D3DRenderer::RenderVerificationSheet(const std::wstring& outPngPath, const 
                     float alp = (i == 0) ? vis : vis * std::pow(u, 1.25f);
                     snap.trail.push_back({ px, py, rad, alp });
                 }
-                // Replay the preview spline through the live emitter at high speed.
                 if (c == cols - 1 && cfg.sparkParticles) {
                     MotionEngine emitter;
                     emitter.Reset(snap.trail.back().x, snap.trail.back().y, 0.0, dpi);
                     double t = 0.0;
                     for (int j = N - 2; j >= 0; --j) {
-                        const auto& point = snap.trail[j];
+                        const auto& point = snap.trail[static_cast<size_t>(j)];
                         t += 0.090 / (N - 1);
                         emitter.PushSample(point.x, point.y, t);
                         snap.sparks = emitter.Step(t, dpi, cfg, true).sparks;
@@ -1069,77 +1134,47 @@ bool D3DRenderer::RenderVerificationSheet(const std::wstring& outPngPath, const 
                 }
             }
 
-            snap.minX = static_cast<float>(c * cellW + 4);
-            snap.minY = static_cast<float>(r * cellH + 4);
-            snap.maxX = static_cast<float>((c + 1) * cellW - 4);
-            snap.maxY = static_cast<float>((r + 1) * cellH - 4);
-            snap.trailMinX = snap.minX; snap.trailMinY = snap.minY;
-            snap.trailMaxX = snap.maxX; snap.trailMaxY = snap.maxY;
-
-            FrameCBData cb{};
-            FillConstantBuffer(
-                cb, 0.0f, 0.0f,
-                static_cast<float>(totalW), static_cast<float>(totalH),
-                snap, cfg, true);
-
-            D3D11_MAPPED_SUBRESOURCE mapped{};
-            if (SUCCEEDED(context_->Map(frameCB_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
-                std::memcpy(mapped.pData, &cb, sizeof(cb));
-                context_->Unmap(frameCB_.Get(), 0);
-            }
-
-            ID3D11Buffer* cbs[] = { frameCB_.Get() };
-            context_->VSSetShader(vs_.Get(), nullptr, 0);
-            context_->VSSetConstantBuffers(0, 1, cbs);
-            context_->PSSetShader(ps_.Get(), nullptr, 0);
-            context_->PSSetConstantBuffers(0, 1, cbs);
-            float blendFactor[4] = { 0, 0, 0, 0 };
-            context_->OMSetBlendState(blendState_.Get(), blendFactor, 0xFFFFFFFF);
-            context_->RSSetState(rastState_.Get());
-            context_->IASetInputLayout(nullptr);
-            context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-            context_->DrawInstanced(4, InstanceCount(snap), 0, 0);
+            RasterTarget rt{};
+            rt.bgra = premul.data();
+            rt.width = static_cast<int>(totalW);
+            rt.height = static_cast<int>(totalH);
+            rt.strideBytes = static_cast<int>(totalW * 4);
+            rt.originX = 0.0f;
+            rt.originY = 0.0f;
+            rt.clipX = static_cast<int>(c * cellW + 4);
+            rt.clipY = static_cast<int>(r * cellH + 4);
+            rt.clipW = static_cast<int>(cellW - 8);
+            rt.clipH = static_cast<int>(cellH - 8);
+            rt.clearBeforeDraw = false;
+            rasterizer_.RenderToBuffer(rt, snap, cfg, true);
         }
     }
 
-    context_->CopyResource(staging.Get(), rtTex.Get());
-
-    D3D11_MAPPED_SUBRESOURCE readMap{};
-    if (FAILED(context_->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &readMap))) return false;
-
-    std::vector<uint8_t> finalImg(totalW * totalH * 4, 255);
-    const uint8_t* srcBytes = static_cast<const uint8_t*>(readMap.pData);
-
+    std::vector<uint8_t> finalImg(static_cast<size_t>(totalW) * totalH * 4u, 255u);
     for (UINT y = 0; y < totalH; ++y) {
         UINT r = std::min(y / cellH, rows - 1);
-        const uint8_t* rowSrc = srcBytes + y * readMap.RowPitch;
         for (UINT x = 0; x < totalW; ++x) {
             bool border = (x % cellW == 0) || (y % cellH == 0);
             float bgB = border ? 75.0f : static_cast<float>(rowSpecs[r].bgB);
             float bgG = border ? 80.0f : static_cast<float>(rowSpecs[r].bgG);
             float bgR = border ? 90.0f : static_cast<float>(rowSpecs[r].bgR);
 
-            float sB = static_cast<float>(rowSrc[x * 4 + 0]);
-            float sG = static_cast<float>(rowSrc[x * 4 + 1]);
-            float sR = static_cast<float>(rowSrc[x * 4 + 2]);
-            float sA = static_cast<float>(rowSrc[x * 4 + 3]) / 255.0f;
+            size_t idx = (static_cast<size_t>(y) * totalW + x) * 4u;
+            float sB = static_cast<float>(premul[idx + 0]);
+            float sG = static_cast<float>(premul[idx + 1]);
+            float sR = static_cast<float>(premul[idx + 2]);
+            float sA = static_cast<float>(premul[idx + 3]) / 255.0f;
 
-            size_t idx = (y * totalW + x) * 4;
             finalImg[idx + 0] = static_cast<uint8_t>(std::clamp(sB + bgB * (1.0f - sA), 0.0f, 255.0f));
             finalImg[idx + 1] = static_cast<uint8_t>(std::clamp(sG + bgG * (1.0f - sA), 0.0f, 255.0f));
             finalImg[idx + 2] = static_cast<uint8_t>(std::clamp(sR + bgR * (1.0f - sA), 0.0f, 255.0f));
             finalImg[idx + 3] = 255;
         }
     }
-
-    context_->Unmap(staging.Get(), 0);
     return SaveBGRA32ToPng(outPngPath, totalW, totalH, finalImg);
 }
 
 bool D3DRenderer::RenderShapesShowcase(const std::wstring& outPngPath, const AppConfig& baseCfg) {
-    if (!device_ || !context_) return false;
-
-    // Two rows of system shapes, row 3 for I-Beam folding, row 4 for browser grab transition.
     const UINT cellW = 240;
     const UINT cellH = 220;
     const UINT cols = 6;
@@ -1147,37 +1182,7 @@ bool D3DRenderer::RenderShapesShowcase(const std::wstring& outPngPath, const App
     const UINT totalW = cellW * cols;
     const UINT totalH = cellH * rows;
 
-    D3D11_TEXTURE2D_DESC td{};
-    td.Width = totalW;
-    td.Height = totalH;
-    td.MipLevels = 1;
-    td.ArraySize = 1;
-    td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-    td.SampleDesc.Count = 1;
-    td.Usage = D3D11_USAGE_DEFAULT;
-    td.BindFlags = D3D11_BIND_RENDER_TARGET;
-
-    ComPtr<ID3D11Texture2D> rtTex;
-    if (FAILED(device_->CreateTexture2D(&td, nullptr, &rtTex))) return false;
-    ComPtr<ID3D11RenderTargetView> rtv;
-    if (FAILED(device_->CreateRenderTargetView(rtTex.Get(), nullptr, &rtv))) return false;
-
-    D3D11_TEXTURE2D_DESC stageDesc = td;
-    stageDesc.Usage = D3D11_USAGE_STAGING;
-    stageDesc.BindFlags = 0;
-    stageDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-    ComPtr<ID3D11Texture2D> staging;
-    if (FAILED(device_->CreateTexture2D(&stageDesc, nullptr, &staging))) return false;
-
-    const float clearZero[4] = { 0, 0, 0, 0 };
-    ID3D11RenderTargetView* rtvs[] = { rtv.Get() };
-    context_->OMSetRenderTargets(1, rtvs, nullptr);
-    context_->ClearRenderTargetView(rtv.Get(), clearZero);
-
-    D3D11_VIEWPORT vp{ 0.0f, 0.0f, static_cast<float>(totalW), static_cast<float>(totalH), 0.0f, 1.0f };
-    context_->RSSetViewports(1, &vp);
-    D3D11_RECT scAll{ 0, 0, static_cast<LONG>(totalW), static_cast<LONG>(totalH) };
-    context_->RSSetScissorRects(1, &scAll);
+    std::vector<uint8_t> premul(static_cast<size_t>(totalW) * totalH * 4u, 0u);
 
     AppConfig cfg = baseCfg;
     cfg.preset = ThemePreset::Skydive;
@@ -1217,66 +1222,243 @@ bool D3DRenderer::RenderShapesShowcase(const std::wstring& outPngPath, const App
             snap.currShape = cells[idx].currS;
             snap.shapeBlend = cells[idx].blend;
         }
-        snap.minX = static_cast<float>(c * cellW + 4);
-        snap.minY = static_cast<float>(r * cellH + 4);
-        snap.maxX = static_cast<float>((c + 1) * cellW - 4);
-        snap.maxY = static_cast<float>((r + 1) * cellH - 4);
 
-        FrameCBData cb{};
-        FillConstantBuffer(
-            cb, 0.0f, 0.0f,
-            static_cast<float>(totalW), static_cast<float>(totalH),
-            snap, cfg, true);
-
-        D3D11_MAPPED_SUBRESOURCE mapped{};
-        if (SUCCEEDED(context_->Map(frameCB_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
-            std::memcpy(mapped.pData, &cb, sizeof(cb));
-            context_->Unmap(frameCB_.Get(), 0);
-        }
-
-        ID3D11Buffer* cbs[] = { frameCB_.Get() };
-        context_->VSSetShader(vs_.Get(), nullptr, 0);
-        context_->VSSetConstantBuffers(0, 1, cbs);
-        context_->PSSetShader(ps_.Get(), nullptr, 0);
-        context_->PSSetConstantBuffers(0, 1, cbs);
-        float blendFactor[4] = { 0, 0, 0, 0 };
-        context_->OMSetBlendState(blendState_.Get(), blendFactor, 0xFFFFFFFF);
-        context_->RSSetState(rastState_.Get());
-        context_->IASetInputLayout(nullptr);
-        context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-        context_->Draw(4, 0);
+        RasterTarget rt{};
+        rt.bgra = premul.data();
+        rt.width = static_cast<int>(totalW);
+        rt.height = static_cast<int>(totalH);
+        rt.strideBytes = static_cast<int>(totalW * 4);
+        rt.originX = 0.0f;
+        rt.originY = 0.0f;
+        rt.clipX = static_cast<int>(c * cellW + 4);
+        rt.clipY = static_cast<int>(r * cellH + 4);
+        rt.clipW = static_cast<int>(cellW - 8);
+        rt.clipH = static_cast<int>(cellH - 8);
+        rt.clearBeforeDraw = false;
+        rasterizer_.RenderToBuffer(rt, snap, cfg, true);
     }
 
-    context_->CopyResource(staging.Get(), rtTex.Get());
-
-    D3D11_MAPPED_SUBRESOURCE readMap{};
-    if (FAILED(context_->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &readMap))) return false;
-
-    std::vector<uint8_t> finalImg(totalW * totalH * 4, 255);
-    const uint8_t* srcBytes = static_cast<const uint8_t*>(readMap.pData);
-
+    std::vector<uint8_t> finalImg(static_cast<size_t>(totalW) * totalH * 4u, 255u);
     for (UINT y = 0; y < totalH; ++y) {
-        const uint8_t* rowSrc = srcBytes + y * readMap.RowPitch;
         for (UINT x = 0; x < totalW; ++x) {
             bool border = (x % cellW == 0) || (y % cellH == 0);
             float bgB = border ? 55.0f : 22.0f;
             float bgG = border ? 45.0f : 18.0f;
             float bgR = border ? 40.0f : 14.0f;
 
-            float sB = static_cast<float>(rowSrc[x * 4 + 0]);
-            float sG = static_cast<float>(rowSrc[x * 4 + 1]);
-            float sR = static_cast<float>(rowSrc[x * 4 + 2]);
-            float sA = static_cast<float>(rowSrc[x * 4 + 3]) / 255.0f;
+            size_t idx = (static_cast<size_t>(y) * totalW + x) * 4u;
+            float sB = static_cast<float>(premul[idx + 0]);
+            float sG = static_cast<float>(premul[idx + 1]);
+            float sR = static_cast<float>(premul[idx + 2]);
+            float sA = static_cast<float>(premul[idx + 3]) / 255.0f;
 
-            size_t idx = (y * totalW + x) * 4;
             finalImg[idx + 0] = static_cast<uint8_t>(std::clamp(sB + bgB * (1.0f - sA), 0.0f, 255.0f));
             finalImg[idx + 1] = static_cast<uint8_t>(std::clamp(sG + bgG * (1.0f - sA), 0.0f, 255.0f));
             finalImg[idx + 2] = static_cast<uint8_t>(std::clamp(sR + bgR * (1.0f - sA), 0.0f, 255.0f));
             finalImg[idx + 3] = 255;
         }
     }
+    return SaveBGRA32ToPng(outPngPath, totalW, totalH, finalImg);
+}
 
-    context_->Unmap(staging.Get(), 0);
+bool D3DRenderer::RenderRecoveryShowcase(const std::wstring& outPngPath, const AppConfig& baseCfg) {
+    const UINT cellW = 240;
+    const UINT cellH = 170;
+    const UINT cols = 6;
+    const UINT rows = 12;
+    const UINT totalW = cellW * cols;
+    const UINT totalH = cellH * rows;
+
+    std::vector<uint8_t> premul(static_cast<size_t>(totalW) * totalH * 4u, 0u);
+
+    const float morphStages[cols] = { 1.0f, 0.78f, 0.56f, 0.34f, 0.14f, 0.0f };
+    const ThemePreset allThemes[cols] = {
+        ThemePreset::Mist, ThemePreset::Skydive, ThemePreset::Obsidian,
+        ThemePreset::Pure, ThemePreset::Invert,  ThemePreset::Custom
+    };
+    const uint8_t themeBg[cols][3] = {
+        { 22, 24, 30 },
+        { 16, 22, 34 },
+        { 244, 246, 250 },
+        { 18, 20, 26 },
+        { 244, 246, 250 },
+        { 20, 16, 30 }
+    };
+
+    const float dpi = 2.0f;
+    for (UINT r = 0; r < rows; ++r) {
+        for (UINT c = 0; c < cols; ++c) {
+            AppConfig cfg = baseCfg;
+            cfg.preset = ThemePreset::Skydive;
+            cfg.cursorStyle = CursorStyle::Skydive;
+            cfg.trailStyle = TrailStyle::Comet;
+            cfg.morphAnimation = MorphAnimStyle::Grow;
+            cfg.arrowSize = 24.0f;
+            cfg.trailWidth = 11.0f;
+            cfg.trailOpacity = 0.65f;
+            cfg.customColorHex = "#FFE8F5";
+            cfg.customAccentHex = "#FF66B2";
+
+            MotionSnapshot snap{};
+            snap.dpiScale = dpi;
+            snap.timeSec = 1.4f;
+            snap.clickScale = 1.0f;
+            snap.masterOpacity = 1.0f;
+            snap.arrowAngle = MotionEngine::kRestAngleRad;
+            snap.prevShape = static_cast<int>(CursorShape::Arrow);
+            snap.currShape = static_cast<int>(CursorShape::Arrow);
+            snap.shapeBlend = 1.0f;
+
+            float cx = static_cast<float>(c * cellW) + 125.0f;
+            float cy = static_cast<float>(r * cellH) + 82.0f;
+
+            auto addTrail = [&](float m, float travelAngle) {
+                if (m <= 0.05f) return;
+                const float trailLen = 35.0f + m * 80.0f;
+                const float headR = (cfg.trailWidth * 0.5f) * dpi;
+                const int N = 28;
+                for (int i = 0; i < N; ++i) {
+                    float frac = static_cast<float>(i) / static_cast<float>(N - 1);
+                    float u = 1.0f - frac;
+                    float dist = frac * trailLen;
+                    float backAng = travelAngle + 3.14159265f;
+                    float px = cx + std::cos(backAng) * dist;
+                    float py = cy + std::sin(backAng) * dist;
+                    float rad = (i == 0) ? headR : headR * std::pow(u, 1.18f);
+                    float vis = std::clamp(m * 1.25f, 0.0f, 1.0f);
+                    float alp = (i == 0) ? vis : vis * std::pow(u, 1.25f);
+                    snap.trail.push_back({ px, py, rad, alp });
+                }
+            };
+
+            if (r == 0 || r == 1) {
+                float m = morphStages[c];
+                snap.morph = m;
+                float travelAngle = 0.25f;
+                if (r == 1) {
+                    cfg.morphAnimation = MorphAnimStyle::Spin;
+                    snap.curveSpin = (m > 0.1f && m < 0.9f) ? 0.75f : 0.0f;
+                    float orientBlend = std::clamp((m - 0.14f) / 0.42f, 0.0f, 1.0f);
+                    orientBlend = orientBlend * orientBlend * (3.0f - 2.0f * orientBlend);
+                    float delta = travelAngle - MotionEngine::kRestAngleRad;
+                    while (delta > 3.14159265f) delta -= 6.2831853f;
+                    while (delta < -3.14159265f) delta += 6.2831853f;
+                    snap.arrowAngle = MotionEngine::kRestAngleRad + delta * orientBlend;
+                }
+                cx = static_cast<float>(c * cellW) + 152.0f;
+                snap.headX = cx; snap.headY = cy;
+                addTrail(m, travelAngle);
+            } else if (r == 2 || r == 3) {
+                cfg.cursorStyle = CursorStyle::Classic;
+                float m = morphStages[c];
+                snap.morph = m;
+                float travelAngle = (r == 2) ? MotionEngine::kRestAngleRad : (MotionEngine::kRestAngleRad + 3.14159265f);
+                cx = static_cast<float>(c * cellW) + (r == 2 ? 95.0f : 145.0f);
+                cy = static_cast<float>(r * cellH) + (r == 2 ? 62.0f : 102.0f);
+                snap.headX = cx; snap.headY = cy;
+                addTrail(m, travelAngle);
+            } else if (r == 4) {
+                snap.prevShape = snap.currShape = static_cast<int>(CursorShape::Hand);
+                snap.morph = morphStages[c];
+                cy -= 12.0f;
+                snap.headX = cx; snap.headY = cy;
+                addTrail(snap.morph, 0.0f);
+            } else if (r == 5) {
+                snap.prevShape = snap.currShape = static_cast<int>(CursorShape::ResizeH);
+                snap.morph = morphStages[c];
+                snap.headX = cx; snap.headY = cy;
+                addTrail(snap.morph, 0.0f);
+            } else if (r == 6) {
+                snap.prevShape = snap.currShape = static_cast<int>(CursorShape::No);
+                snap.morph = morphStages[c];
+                snap.headX = cx; snap.headY = cy;
+                addTrail(snap.morph, 0.0f);
+            } else if (r == 7) {
+                const CursorShape showcaseShapes[cols] = {
+                    CursorShape::No, CursorShape::Help, CursorShape::UpArrow,
+                    CursorShape::Pin, CursorShape::Person, CursorShape::Arrow
+                };
+                snap.prevShape = snap.currShape = static_cast<int>(showcaseShapes[c]);
+                if (c == 5) cfg.cursorStyle = CursorStyle::Osu;
+                snap.morph = 0.0f;
+                snap.headX = cx; snap.headY = cy - 10.0f;
+            } else if (r == 8) {
+                cfg.preset = allThemes[c];
+                snap.prevShape = snap.currShape = static_cast<int>(CursorShape::Help);
+                snap.morph = 0.0f;
+                snap.headX = cx - 10.0f; snap.headY = cy - 14.0f;
+            } else if (r == 9) {
+                cfg.preset = allThemes[c];
+                snap.prevShape = snap.currShape = static_cast<int>(CursorShape::No);
+                snap.morph = 0.0f;
+                snap.headX = cx; snap.headY = cy;
+            } else if (r == 10) {
+                const CursorShape panShowcase[cols] = {
+                    CursorShape::PanAll, CursorShape::PanV, CursorShape::PanH,
+                    CursorShape::PanN, CursorShape::PanSE, CursorShape::PanW
+                };
+                cfg.preset = allThemes[c];
+                snap.prevShape = snap.currShape = static_cast<int>(panShowcase[c]);
+                snap.morph = 0.0f;
+                snap.headX = cx; snap.headY = cy;
+            } else {
+                const CursorShape edgeShowcase[cols] = {
+                    CursorShape::ZoomIn, CursorShape::ZoomOut, CursorShape::Cell,
+                    CursorShape::ColResize, CursorShape::Copy, CursorShape::Alias
+                };
+                cfg.preset = allThemes[c];
+                snap.prevShape = snap.currShape = static_cast<int>(edgeShowcase[c]);
+                snap.morph = 0.0f;
+                snap.headX = cx - (c >= 4 ? 10.0f : 0.0f);
+                snap.headY = cy - (c >= 4 ? 12.0f : 0.0f);
+            }
+
+            RasterTarget rt{};
+            rt.bgra = premul.data();
+            rt.width = static_cast<int>(totalW);
+            rt.height = static_cast<int>(totalH);
+            rt.strideBytes = static_cast<int>(totalW * 4);
+            rt.originX = 0.0f;
+            rt.originY = 0.0f;
+            rt.clipX = static_cast<int>(c * cellW + 3);
+            rt.clipY = static_cast<int>(r * cellH + 3);
+            rt.clipW = static_cast<int>(cellW - 6);
+            rt.clipH = static_cast<int>(cellH - 6);
+            rt.clearBeforeDraw = false;
+            rasterizer_.RenderToBuffer(rt, snap, cfg, true);
+        }
+    }
+
+    std::vector<uint8_t> finalImg(static_cast<size_t>(totalW) * totalH * 4u, 255u);
+    for (UINT y = 0; y < totalH; ++y) {
+        UINT r = std::min(y / cellH, rows - 1);
+        for (UINT x = 0; x < totalW; ++x) {
+            UINT c = std::min(x / cellW, cols - 1);
+            bool border = (x % cellW == 0) || (y % cellH == 0);
+            float bgR = 18.0f, bgG = 22.0f, bgB = 30.0f;
+            if (border) {
+                bgR = 80.0f; bgG = 86.0f; bgB = 96.0f;
+            } else if (r >= 8) {
+                if (r == 9 && c == 4) {
+                    bgR = 14.0f; bgG = 16.0f; bgB = 22.0f;
+                } else {
+                    bgR = static_cast<float>(themeBg[c][0]);
+                    bgG = static_cast<float>(themeBg[c][1]);
+                    bgB = static_cast<float>(themeBg[c][2]);
+                }
+            }
+            size_t idx = (static_cast<size_t>(y) * totalW + x) * 4u;
+            float sB = static_cast<float>(premul[idx + 0]);
+            float sG = static_cast<float>(premul[idx + 1]);
+            float sR = static_cast<float>(premul[idx + 2]);
+            float sA = static_cast<float>(premul[idx + 3]) / 255.0f;
+
+            finalImg[idx + 0] = static_cast<uint8_t>(std::clamp(sB + bgB * (1.0f - sA), 0.0f, 255.0f));
+            finalImg[idx + 1] = static_cast<uint8_t>(std::clamp(sG + bgG * (1.0f - sA), 0.0f, 255.0f));
+            finalImg[idx + 2] = static_cast<uint8_t>(std::clamp(sR + bgR * (1.0f - sA), 0.0f, 255.0f));
+            finalImg[idx + 3] = 255;
+        }
+    }
     return SaveBGRA32ToPng(outPngPath, totalW, totalH, finalImg);
 }
 
