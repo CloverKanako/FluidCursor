@@ -22,6 +22,7 @@ enum TrayCmd : UINT {
     CMD_STYLE_CLASSIC       = 1051,
     CMD_STYLE_OSU           = 1052,
     CMD_STYLE_DOT           = 1053,
+    CMD_STYLE_PAPERPLANE    = 1054,
 
     CMD_TRAIL_COMET         = 1060,
     CMD_TRAIL_NEON          = 1061,
@@ -41,6 +42,7 @@ enum TrayCmd : UINT {
     CMD_TOGGLE_SHAKE_LOCATE    = 1027,
     CMD_TOGGLE_EXCLUDE_CAPTURE = 1028,
     CMD_TOGGLE_HOTKEYS         = 1029,
+    CMD_TOGGLE_KEEP_ORIENT     = 1034,
     CMD_TOGGLE_SPEED_COLORS    = 1080,
     CMD_TOGGLE_SLASH_EFFECT    = 1081,
     CMD_TOGGLE_SPARKS          = 1082,

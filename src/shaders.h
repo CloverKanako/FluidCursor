@@ -17,7 +17,7 @@ cbuffer FrameCB : register(b0)
     float4 clickState;         // x = clickScale, y = clickPulse [0..1], zw = clickPos local px
     float4 styleParams;        // x = trailPeakOpacity, y = glowBoost, z = trailCount, w = masterOpacity [0..1]
     float4 shapeState;         // x = prevShape, y = currShape, z = shapeBlend [0..1], w = curveSpin [-1..1]
-    float4 variantParams;      // x = cursorStyle (0..3), y = trailStyle (0..4), z = timeSec, w = speed heat [0..1]
+    float4 variantParams;      // x = cursorStyle (0..4), y = trailStyle (0..4), z = timeSec, w = speed heat [0..1]
 
     float4 arrowFillColor;     // rgba
     float4 arrowRimColor;      // rgba
@@ -326,6 +326,78 @@ float sdDotCursor(float2 rel, float L, float rHead, float angle, float morph)
     float stretch = midPulse * L * 0.24;
     return sdSegment(pLocal, float2(0.0, 0.0), float2(-stretch, 0.0)) - rCur;
 }
+)HLSL";
+
+inline constexpr const char* kFluidCursorHLSL_Part2b = R"HLSL(
+// 0e: Minimalist folded origami paper plane dart (PaperPlane_Cursors inspired)
+float sdPaperPlane(float2 rel, float L, float rHead, float angle, float morph, float curveSpin)
+{
+    float ca = cos(angle);
+    float sa = sin(angle);
+    float2 fwd = float2(ca, sa);
+    float2 side = float2(-sa, ca);
+    float2 pLocal = float2(dot(rel, fwd), dot(rel, side));
+
+    float mWing   = smoothstep(0.06, 0.80, morph);
+    float mLen    = smoothstep(0.08, 0.88, morph);
+    float mCorner = smoothstep(0.18, 0.88, morph);
+    float mMerge  = smoothstep(0.32, 0.96, morph);
+
+    // Sleeker elongated origami delta dart with crisp rounded nose & deep split keel tail
+    float baseTipR = L * 0.058;
+    float planeLen = L * 1.12;
+    float baseW    = L * 0.455;
+
+    float midPulse = sin(saturate(morph) * PI);
+    float targetHeadR = rHead * (1.0 - 0.12 * midPulse);
+    float rCorner = lerp(baseTipR, targetHeadR, mCorner);
+
+    float pivotX = lerp(-L * 0.42, 0.0, mMerge);
+    float ax     = lerp(-baseTipR, pivotX, mLen);
+    float backX  = lerp(-(planeLen - baseTipR), pivotX, mLen);
+    float halfW  = lerp(max(baseW - baseTipR, 0.5), 0.0, pow(mWing, 0.85));
+
+    float asym = clamp(curveSpin, -1.0, 1.0) * midPulse * 0.16;
+    float halfWPos = max(halfW * (1.0 + asym), 0.0);
+    float halfWNeg = max(halfW * (1.0 - asym), 0.0);
+
+    float2 A = float2(ax, 0.0);
+    float dSeg = sdSegment(pLocal, A, float2(backX, 0.0)) - rCorner;
+
+    float dBody = dSeg;
+    if (halfW > 0.15 && abs(ax - backX) > 0.15)
+    {
+        float2 B = float2(backX, halfWPos);
+        float2 C = float2(backX, -halfWNeg);
+        float triRaw = sdTriangle(pLocal, A, B, C) - rCorner;
+        dBody = lerp(dSeg, triRaw, smoothstep(0.15, 1.0, halfW));
+    }
+
+    // Crisp origami split-tail V-notch between the two swept delta wings + recessed central keel
+    float notchVis = 1.0 - smoothstep(0.04, 0.50, morph);
+    if (notchVis > 0.005)
+    {
+        float push = (1.0 - notchVis) * L * 0.65;
+        float2 nTip  = float2(-(L * 0.72 + push), 0.0);
+        float2 nLeft = float2(-(L * 1.32 + push),  L * 0.34);
+        float2 nRight= float2(-(L * 1.32 + push), -L * 0.34);
+        float dCut = sdTriangle(pLocal, nTip, nLeft, nRight) - L * 0.025;
+        dBody = smax(dBody, -dCut, L * 0.032);
+
+        // Subtle central folded paper keel tucked strictly inside the rear V-notch (never pokes past backX!)
+        float keelVis = 1.0 - smoothstep(0.02, 0.28, morph);
+        if (keelVis > 0.005)
+        {
+            float keelW = L * 0.065 * keelVis;
+            float kApexX = max(-(L * 0.64), backX + L * 0.08);
+            float kRearX = max(-(L * 0.90), backX + L * 0.04);
+            float dKeel = sdSegment(pLocal, float2(kApexX, 0.0), float2(kRearX, 0.0)) - keelW;
+            dBody = smin(dBody, dKeel, L * 0.032 * keelVis);
+        }
+    }
+
+    return dBody;
+}
 
 float sdArrowShape(float2 rel, float L, float rHead, float angle, float morph, float curveSpin, int cursorStyle)
 {
@@ -335,6 +407,7 @@ float sdArrowShape(float2 rel, float L, float rHead, float angle, float morph, f
     case 1:  return sdClassicArrow(rel, L, rHead, angle, morph, curveSpin);
     case 2:  return sdOsuCursor(rel, L, rHead, morph);
     case 3:  return sdDotCursor(rel, L, rHead, angle, morph);
+    case 4:  return sdPaperPlane(rel, L, rHead, angle, morph, curveSpin);
     default: return sdSkydiveDart(rel, L, rHead, angle, morph, curveSpin);
     }
 }
@@ -427,7 +500,7 @@ float sdAppStartingShape(float2 rel, float L, float rHead, float angle, float mo
     float spinVis = 1.0 - smoothstep(0.10, 0.65, morph);
     if (spinVis <= 0.01) return dArrow;
 
-    float2 spinCenter = (cursorStyle >= 2) ? float2(0.58 * L, 0.50 * L) : float2(0.78 * L, 0.56 * L);
+    float2 spinCenter = (cursorStyle == 2 || cursorStyle == 3) ? float2(0.58 * L, 0.50 * L) : float2(0.78 * L, 0.56 * L);
     float spinA = timeSec * 5.4;
     float halfSpan = 1.35 + 0.45 * sin(timeSec * 2.6);
     float dSpin = sdArcRing(rel - spinCenter, spinA, halfSpan, 0.21 * L * spinVis, 0.048 * L * spinVis);
@@ -544,7 +617,7 @@ float EvalUnifiedCursorSDF(
     bool doBlend = (prevShape != currShape) && (shapeBlend > 0.001) && (shapeBlend < 0.999);
     int singleId = (shapeBlend <= 0.001) ? prevShape : currShape;
 
-    float arrowCenterOff = (cursorStyle >= 2) ? 0.0 : 1.0;
+    float arrowCenterOff = (cursorStyle == 2 || cursorStyle == 3) ? 0.0 : 1.0;
     float2 cPrev = (prevShape == 0 || prevShape == 9) ? float2(0.18 * L, 0.36 * L) * arrowCenterOff
                                                       : ((prevShape == 1) ? float2(0.14 * L, 0.44 * L) : float2(0.0, 0.0));
     float2 cCurr = (currShape == 0 || currShape == 9) ? float2(0.18 * L, 0.36 * L) * arrowCenterOff
@@ -659,7 +732,7 @@ float4 PSMain(VSOut inp) : SV_TARGET
     float sa = sin(angle);
     float2 fwd = float2(ca, sa);
 
-    float arrowCenterStyle = (cursorStyle >= 2) ? 0.0 : 1.0;
+    float arrowCenterStyle = (cursorStyle == 2 || cursorStyle == 3) ? 0.0 : 1.0;
     float prevIsArrow = (prevShape == 0 || prevShape == 9) ? arrowCenterStyle : 0.0;
     float currIsArrow = (currShape == 0 || currShape == 9) ? arrowCenterStyle : 0.0;
     float arrowFactor = lerp(prevIsArrow, currIsArrow, shapeBlend);
@@ -839,6 +912,9 @@ float4 PSMain(VSOut inp) : SV_TARGET
     // ---------------------------------------------------------
     // 3. Unified Single-Pass Composition (Zero Seams / Zero Double-Alpha!)
     // ---------------------------------------------------------
+)HLSL";
+
+inline constexpr const char* kFluidCursorHLSL_Part3b = R"HLSL(
     // A barely visible trail must not instantly replace a thin stem with a full-width disk.
     float dFused = dCursor;
     if (nearHead && trailStyle != 2 && trailNearAlpha > 0.0)
@@ -879,6 +955,16 @@ float4 PSMain(VSOut inp) : SV_TARGET
 
     float gradT = saturate((rel.y + cursorSize * 0.35) / max(cursorSize * 1.1, 1.0));
     float3 restGradRGB = saturate(lerp(arrowFillColor.rgb * 1.04, arrowFillColor.rgb * 0.91, gradT));
+    // Origami center fold shading for PaperPlane cursor style (bright top wing, gently shaded fold wing)
+    if (cursorStyle == 4 && arrowFactor > 0.05 && cursorPresence > 0.02)
+    {
+        float2 sideDir = float2(-sa, ca);
+        float sidePos = dot(rel, sideDir);
+        float wingSide = smoothstep(-0.9 * dpi, 0.9 * dpi, sidePos);
+        float creaseLine = exp(-abs(sidePos) / max(1.15 * dpi, 0.8));
+        float foldShade = lerp(0.84, 1.06, wingSide) - 0.07 * creaseLine;
+        restGradRGB = saturate(lerp(restGradRGB, restGradRGB * foldShade, arrowFactor * cursorPresence));
+    }
     float colorMix = saturate(cursorCov * cursorPresence);
     float3 bodyRGB = lerp(dynamicTrailCore, restGradRGB, colorMix);
 
@@ -991,8 +1077,10 @@ inline std::string GetFluidCursorHLSL() {
     std::string src(kFluidCursorHLSL_Part1);
     src += kGrabHLSL;
     src += kFluidCursorHLSL_Part2;
+    src += kFluidCursorHLSL_Part2b;
     src += kSlashHLSL;
     src += kFluidCursorHLSL_Part3;
+    src += kFluidCursorHLSL_Part3b;
     return src;
 }
 

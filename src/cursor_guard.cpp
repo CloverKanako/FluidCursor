@@ -354,12 +354,48 @@ bool IsSecuritySystemProcessName(const wchar_t* exeName) {
         L"CredentialUIBroker.exe",
         L"ConsentUI.exe",
         L"SmartScreen.exe",
-        L"UserAccountBroker.exe"
+        L"UserAccountBroker.exe",
+        L"ScreenClippingHost.exe"
     };
     for (const wchar_t* k : kSecProcs) {
         if (EqualsIgnoreCase(exeName, k)) return true;
     }
     return false;
+}
+
+// Inspects whether an HCURSOR is a 32x32 monochrome all-transparent clone of one of our
+// CreateTransparentCursorSlots() cursors (hotspot x in [0..kSlotCount), y == 0, AND=0xFF, XOR=0x00).
+bool ProbeTransparentSlotClone(HCURSOR hCur, size_t slotCount, size_t& outSlotIdx) {
+    if (!hCur) return false;
+    ICONINFO ii{};
+    if (!GetIconInfo(hCur, &ii)) return false;
+
+    bool matched = false;
+    if (!ii.fIcon && ii.hbmColor == nullptr && ii.hbmMask != nullptr &&
+        ii.yHotspot == 0 && ii.xHotspot < slotCount) {
+        BITMAP bm{};
+        if (GetObjectW(ii.hbmMask, sizeof(bm), &bm) == sizeof(bm) &&
+            bm.bmWidth == 32 && bm.bmHeight == 64 && bm.bmBitsPixel == 1) {
+            BYTE bits[256]{};
+            if (GetBitmapBits(ii.hbmMask, sizeof(bits), bits) == sizeof(bits)) {
+                bool allTransparent = true;
+                for (int i = 0; i < 128; ++i) {
+                    if (bits[i] != 0xFF || bits[i + 128] != 0x00) {
+                        allTransparent = false;
+                        break;
+                    }
+                }
+                if (allTransparent) {
+                    outSlotIdx = static_cast<size_t>(ii.xHotspot);
+                    matched = true;
+                }
+            }
+        }
+    }
+
+    if (ii.hbmMask) DeleteObject(ii.hbmMask);
+    if (ii.hbmColor) DeleteObject(ii.hbmColor);
+    return matched;
 }
 
 // Chromium's window class is shared with Electron games. Only exempt browser
@@ -533,9 +569,9 @@ void CursorGuard::SetCursorsHidden(bool hide) {
             lastRestoreAttemptMs_ = 0;
         }
     } else {
-        // Throttle retries if a prior restore failed transiently (e.g. restricted desktop switch)
+        // Short retry backoff so transient desktop/screenshot transitions recover immediately
         ULONGLONG nowMs = GetTickCount64();
-        if (lastRestoreAttemptMs_ != 0 && (nowMs - lastRestoreAttemptMs_ < 250)) {
+        if (lastRestoreAttemptMs_ != 0 && (nowMs - lastRestoreAttemptMs_ < 40)) {
             return;
         }
         lastRestoreAttemptMs_ = nowMs;
@@ -559,7 +595,7 @@ void CursorGuard::SetCursorsHidden(bool hide) {
         }
         bool restored = allRestored;
         if (!restored) {
-            if (nowMs - lastEmergencyRestoreMs_ >= 1000) {
+            if (nowMs - lastEmergencyRestoreMs_ >= 120) {
                 lastEmergencyRestoreMs_ = nowMs;
                 if (SystemParametersInfoW(SPI_SETCURSORS, 0, nullptr, 0) != FALSE) {
                     restored = true;
@@ -574,6 +610,23 @@ void CursorGuard::SetCursorsHidden(bool hide) {
             lastRestoreAttemptMs_ = 0;
         }
     }
+}
+
+bool CursorGuard::MatchTransparentSlotClone(HCURSOR hCur, ULONGLONG now, CursorShape& outShape) {
+    if (!hCur) return false;
+    if (hCur != blankCheckCursor_ || now >= blankCheckUntil_) {
+        blankCheckCursor_ = hCur;
+        blankCheckUntil_ = now + 1000;
+        size_t slotIdx = 0;
+        if (ProbeTransparentSlotClone(hCur, kSlotCount, slotIdx)) {
+            cachedBlankSlot_ = kSlots[slotIdx].shape;
+        } else {
+            cachedBlankSlot_ = CursorShape::Count;
+        }
+    }
+    if (cachedBlankSlot_ == CursorShape::Count) return false;
+    outShape = cachedBlankSlot_;
+    return true;
 }
 
 bool CursorGuard::TryGrab(HCURSOR cursor, ULONGLONG now, CursorShape& shape) {
@@ -931,6 +984,16 @@ CursorGuardState CursorGuard::Update(
                                    occludedState_, wantHideSystemCursors)) {
     case CursorVisibilityAction::RestoreAndSuspend:
         SetCursorsHidden(false);
+        // Self-heal if a screenshot overlay or transient desktop switch left a transparent slot stuck!
+        if (!cursorsHidden_ && cursorInfoOk && showing && ci.hCursor) {
+            CursorShape stuckSlot = CursorShape::Arrow;
+            if (MatchTransparentSlotClone(ci.hCursor, nowMs, stuckSlot) &&
+                (nowMs - lastEmergencyRestoreMs_ >= 120)) {
+                lastEmergencyRestoreMs_ = nowMs;
+                SystemParametersInfoW(SPI_SETCURSORS, 0, nullptr, 0);
+                blankCheckUntil_ = 0;
+            }
+        }
         return result;
     case CursorVisibilityAction::RetainAndSuspend:
         // No cursor or trail is rendered, but leave existing transparent
@@ -954,9 +1017,10 @@ CursorGuardState CursorGuard::Update(
 
     CursorShape detected = CursorShape::Arrow;
     const bool standard = DetectShapeFromHandle(ci.hCursor, detected);
-    const bool grab = !standard && TryGrab(ci.hCursor, nowMs, detected);
+    const bool transparentClone = !standard && MatchTransparentSlotClone(ci.hCursor, nowMs, detected);
+    const bool grab = !standard && !transparentClone && TryGrab(ci.hCursor, nowMs, detected);
     if (!grab) RestoreGrabCursor();
-    if (standard || grab) {
+    if (standard || transparentClone || grab) {
         result.mode = CursorControlMode::CustomCursorAndTrail;
         result.shape = detected;
         return result;

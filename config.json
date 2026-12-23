@@ -15,6 +15,7 @@
   "morphOutMs": 120.00,
   "pauseInFullscreen": true,
   "clickPulse": true,
+  "keepArrowOrientation": false,
   "physicsMotionBlur": false,
   "shakeToLocate": false,
   "excludeFromCapture": false,

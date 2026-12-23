@@ -107,6 +107,66 @@ bool TestShakeToLocate() {
     return true;
 }
 
+bool TestFixedArrowOrientation(bool physics, float direction) {
+    fc::AppConfig cfg{};
+    cfg.physicsMotionBlur = physics;
+    cfg.keepArrowOrientation = true;
+
+    fc::MotionEngine engine;
+    engine.Reset(540.0f, 400.0f, 0.0, 1.0f);
+    const float restAngle = engine.Step(0.0, 1.0f, cfg, true).arrowAngle;
+
+    fc::MotionSnapshot snap{};
+    bool recovering = false;
+    for (int frame = 1; frame <= 204; ++frame) {
+        const double t = frame / 120.0;
+        if (frame <= 60) {
+            const float phase = direction * frame * (6.2831853f / 60.0f);
+            engine.PushSample(400.0f + 140.0f * std::cos(phase), 400.0f + 140.0f * std::sin(phase), t);
+        }
+        snap = engine.Step(t, 1.0f, cfg, true);
+        if (std::abs(snap.arrowAngle - restAngle) > 1e-5f || std::abs(snap.curveSpin) > 1e-5f) {
+            std::printf("FAIL fixedArrow: physics=%d dir=%.0f frame=%d angle=%.4f spin=%.4f\n",
+                        physics ? 1 : 0, direction, frame, snap.arrowAngle, snap.curveSpin);
+            return false;
+        }
+        if (frame == 60 && (snap.morph < 0.90f || snap.trail.size() < 2 ||
+                            direction * (snap.headY - snap.trail[1].y) <= 0.0f)) {
+            std::printf("FAIL fixedArrow trail: physics=%d dir=%.0f morph=%.2f nodes=%zu\n",
+                        physics ? 1 : 0, direction, snap.morph, snap.trail.size());
+            return false;
+        }
+        if (frame > 60 && snap.morph > 0.1f && snap.morph < 0.9f) recovering = true;
+    }
+    if (!recovering || snap.morph != 0.0f || !snap.isIdle) {
+        std::printf("FAIL fixedArrow settle: physics=%d dir=%.0f morph=%.3f idle=%d\n",
+                    physics ? 1 : 0, direction, snap.morph, snap.isIdle ? 1 : 0);
+        return false;
+    }
+    std::printf("PASS keepArrowOrientation=true (physics=%d dir=%+.0f)\n", physics ? 1 : 0, direction);
+    return true;
+}
+
+bool TestClassicRotatingArrow() {
+    fc::AppConfig cfg{};
+    cfg.keepArrowOrientation = false;
+    fc::MotionEngine engine;
+    engine.Reset(400.0f, 400.0f, 0.0, 1.0f);
+    float maxDev = 0.0f;
+    for (int frame = 1; frame <= 50; ++frame) {
+        const double t = frame / 120.0;
+        engine.PushSample(400.0f + frame * 16.0f, 400.0f, t);
+        auto snap = engine.Step(t, 1.0f, cfg, true);
+        maxDev = std::max(maxDev, std::abs(snap.arrowAngle - fc::kRestAngleRad));
+    }
+    if (maxDev < 0.5f) {
+        std::printf("FAIL classic rotating arrow: maxDev=%.3f\n", maxDev);
+        return false;
+    }
+    std::printf("PASS keepArrowOrientation=false rotates naturally (maxDev=%.2f rad)\n", maxDev);
+    return true;
+}
+
 } // namespace
 
 int main() {
@@ -116,5 +176,10 @@ int main() {
     ok &= TestPhysicsMotionBlurAtHz(160.0);
     ok &= TestPhysicsMotionBlurAtHz(240.0);
     ok &= TestShakeToLocate();
+    for (bool physics : {false, true}) {
+        ok &= TestFixedArrowOrientation(physics, 1.0f);
+        ok &= TestFixedArrowOrientation(physics, -1.0f);
+    }
+    ok &= TestClassicRotatingArrow();
     return ok ? 0 : 1;
 }

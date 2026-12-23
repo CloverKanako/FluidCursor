@@ -682,11 +682,13 @@ private:
         case CMD_STYLE_SKYDIVE:
         case CMD_STYLE_CLASSIC:
         case CMD_STYLE_OSU:
-        case CMD_STYLE_DOT: {
+        case CMD_STYLE_DOT:
+        case CMD_STYLE_PAPERPLANE: {
             CursorStyle nextStyle = CursorStyle::Skydive;
             if (cmd == CMD_STYLE_CLASSIC) nextStyle = CursorStyle::Classic;
             else if (cmd == CMD_STYLE_OSU) nextStyle = CursorStyle::Osu;
             else if (cmd == CMD_STYLE_DOT) nextStyle = CursorStyle::Dot;
+            else if (cmd == CMD_STYLE_PAPERPLANE) nextStyle = CursorStyle::PaperPlane;
             {
                 std::lock_guard<std::mutex> lk(configMutex_);
                 configMgr_->SetCursorStyle(nextStyle);
@@ -733,6 +735,15 @@ private:
             {
                 std::lock_guard<std::mutex> lk(configMutex_);
                 configMgr_->Mutable().physicsMotionBlur = !configMgr_->Get().physicsMotionBlur;
+                configMgr_->Save();
+            }
+            configDirty_.store(true, std::memory_order_release);
+            SetEvent(wakeEvent_);
+            break;
+        case CMD_TOGGLE_KEEP_ORIENT:
+            {
+                std::lock_guard<std::mutex> lk(configMutex_);
+                configMgr_->Mutable().keepArrowOrientation = !configMgr_->Get().keepArrowOrientation;
                 configMgr_->Save();
             }
             configDirty_.store(true, std::memory_order_release);
@@ -1158,6 +1169,11 @@ private:
                         renderer.GetDpiScaleAt(curPt),
                         guard.shape);
                     lastSeenPt = curPt;
+                    // When resuming from Suspended (e.g. after screenshot overlay closes),
+                    // proactively lift overlay topmost so the restored cursor is never hidden behind a window!
+                    if (visible && !prevVisible) {
+                        PostMessageW(hostHwnd_, WM_APP_REFRESH_TOPMOST, 0, 0);
+                    }
                 }
             }
 

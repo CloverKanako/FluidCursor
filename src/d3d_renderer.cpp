@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 using Microsoft::WRL::ComPtr;
 
@@ -735,8 +736,8 @@ void D3DRenderer::FillConstantBuffer(
     cb.shapeState[2] = snap.shapeBlend;
     cb.shapeState[3] = snap.curveSpin;
 
-    cb.variantParams[0] = static_cast<float>(static_cast<int>(cfg.cursorStyle));
-    cb.variantParams[1] = static_cast<float>(static_cast<int>(cfg.trailStyle));
+    cb.variantParams[0] = static_cast<float>(std::to_underlying(cfg.cursorStyle));
+    cb.variantParams[1] = static_cast<float>(std::to_underlying(cfg.trailStyle));
     cb.variantParams[2] = snap.timeSec;
     // Continue warming past full morph. Use logical speed so DPI and shutter
     // duration don't change the palette, even after the shape has saturated.
@@ -951,7 +952,7 @@ bool D3DRenderer::RenderVerificationSheet(const std::wstring& outPngPath, const 
     const UINT cellW = 320;
     const UINT cellH = 220;
     const UINT cols = 4;
-    const UINT rows = 5;
+    const UINT rows = 6;
     const UINT totalW = cellW * cols;
     const UINT totalH = cellH * rows;
 
@@ -996,11 +997,12 @@ bool D3DRenderer::RenderVerificationSheet(const std::wstring& outPngPath, const 
         const char* customAccent;
     };
     const RowSpec rowSpecs[rows] = {
-        { ThemePreset::Mist,     CursorStyle::Skydive, TrailStyle::Comet, 17,  18,  21,  "#DCE4F0", "#7EC8FF" },
-        { ThemePreset::Skydive,  CursorStyle::Classic, TrailStyle::Neon,  16,  20,  28,  "#DCE4F0", "#7EC8FF" },
-        { ThemePreset::Custom,   CursorStyle::Osu,     TrailStyle::Beads, 18,  15,  26,  "#FFE8F5", "#FF66B2" },
-        { ThemePreset::Obsidian, CursorStyle::Dot,     TrailStyle::Comet, 246, 248, 251, "#DCE4F0", "#7EC8FF" },
-        { ThemePreset::Skydive,  CursorStyle::Skydive, TrailStyle::Fluid, 14,  15,  24,  "#DCE4F0", "#7EC8FF" }
+        { ThemePreset::Mist,     CursorStyle::Skydive,    TrailStyle::Comet, 17,  18,  21,  "#DCE4F0", "#7EC8FF" },
+        { ThemePreset::Skydive,  CursorStyle::Classic,    TrailStyle::Neon,  16,  20,  28,  "#DCE4F0", "#7EC8FF" },
+        { ThemePreset::Custom,   CursorStyle::Osu,        TrailStyle::Beads, 18,  15,  26,  "#FFE8F5", "#FF66B2" },
+        { ThemePreset::Obsidian, CursorStyle::Dot,        TrailStyle::Comet, 246, 248, 251, "#DCE4F0", "#7EC8FF" },
+        { ThemePreset::Skydive,  CursorStyle::Skydive,    TrailStyle::Fluid, 14,  15,  24,  "#DCE4F0", "#7EC8FF" },
+        { ThemePreset::Invert,   CursorStyle::PaperPlane, TrailStyle::Comet, 24,  28,  36,  "#DCE4F0", "#7EC8FF" }
     };
 
     const float morphStages[cols] = { 0.0f, 0.35f, 0.72f, 1.0f };

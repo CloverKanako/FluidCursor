@@ -226,6 +226,8 @@ void TrayUI::ShowContextMenu(
                 CMD_STYLE_OSU, L"osu! 圆环准星");
     AppendMenuW(styleMenu, MF_STRING | (cfg.cursorStyle == CursorStyle::Dot ? MF_CHECKED : 0),
                 CMD_STYLE_DOT, L"极简悬浮光点");
+    AppendMenuW(styleMenu, MF_STRING | (cfg.cursorStyle == CursorStyle::PaperPlane ? MF_CHECKED : 0),
+                CMD_STYLE_PAPERPLANE, L"极简纸飞机");
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(styleMenu), L"指针样式");
 
     HMENU trailMenu = CreatePopupMenu();
@@ -265,6 +267,8 @@ void TrayUI::ShowContextMenu(
 
     AppendMenuW(menu, MF_STRING | (cfg.physicsMotionBlur ? MF_CHECKED : 0),
                 CMD_TOGGLE_PHYSICS_BLUR, L"物理运动模糊拖尾（按帧位移）");
+    AppendMenuW(menu, MF_STRING | (cfg.keepArrowOrientation ? MF_CHECKED : 0),
+                CMD_TOGGLE_KEEP_ORIENT, L"变形时保持箭头朝向（不旋转）");
     AppendMenuW(menu, MF_STRING | (cfg.shakeToLocate ? MF_CHECKED : 0),
                 CMD_TOGGLE_SHAKE_LOCATE, L"晃动鼠标放大定位");
     AppendMenuW(menu, MF_STRING | (cfg.excludeFromCapture ? MF_CHECKED : 0),

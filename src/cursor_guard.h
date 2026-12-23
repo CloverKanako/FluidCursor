@@ -73,6 +73,7 @@ private:
     bool CreateTransparentCursorSlots();
     void SetCursorsHidden(bool hide);
     bool DetectShapeFromHandle(HCURSOR hCur, CursorShape& outShape) const;
+    bool MatchTransparentSlotClone(HCURSOR hCur, ULONGLONG now, CursorShape& outShape);
     bool TryGrab(HCURSOR cursor, ULONGLONG now, CursorShape& shape);
     bool IsFullscreenAppActive(HWND fg) const;
     bool IsDisabledProcessForeground(HWND fg, const std::vector<std::string>& disabledProcesses) const;
@@ -98,6 +99,9 @@ private:
     HCURSOR grabCursor_ = nullptr;
     CursorShape cachedGrab_ = CursorShape::Count;
     ULONGLONG grabCacheUntil_ = 0;
+    HCURSOR blankCheckCursor_ = nullptr;
+    CursorShape cachedBlankSlot_ = CursorShape::Count;
+    ULONGLONG blankCheckUntil_ = 0;
     bool occludedState_ = false;
     bool cachedZOrderOccluded_ = false;
     HWND cachedHit_ = nullptr;

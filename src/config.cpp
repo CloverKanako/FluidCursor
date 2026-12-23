@@ -191,20 +191,22 @@ ThemePreset ParsePresetKey(const std::string& key) {
 
 const wchar_t* CursorStyleDisplayName(CursorStyle style) {
     switch (style) {
-    case CursorStyle::Skydive: return L"Skydive 圆角无柄";
-    case CursorStyle::Classic: return L"经典带柄锐角";
-    case CursorStyle::Osu:     return L"osu! 圆环准星";
-    case CursorStyle::Dot:     return L"极简悬浮光点";
+    case CursorStyle::Skydive:    return L"Skydive 圆角无柄";
+    case CursorStyle::Classic:    return L"经典带柄锐角";
+    case CursorStyle::Osu:        return L"osu! 圆环准星";
+    case CursorStyle::Dot:        return L"极简悬浮光点";
+    case CursorStyle::PaperPlane: return L"极简纸飞机";
     }
     return L"Skydive 圆角无柄";
 }
 
 std::string CursorStyleKeyName(CursorStyle style) {
     switch (style) {
-    case CursorStyle::Skydive: return "skydive";
-    case CursorStyle::Classic: return "classic";
-    case CursorStyle::Osu:     return "osu";
-    case CursorStyle::Dot:     return "dot";
+    case CursorStyle::Skydive:    return "skydive";
+    case CursorStyle::Classic:    return "classic";
+    case CursorStyle::Osu:        return "osu";
+    case CursorStyle::Dot:        return "dot";
+    case CursorStyle::PaperPlane: return "paperplane";
     }
     return "skydive";
 }
@@ -214,6 +216,7 @@ CursorStyle ParseCursorStyleKey(const std::string& key) {
     if (k == "classic") return CursorStyle::Classic;
     if (k == "osu") return CursorStyle::Osu;
     if (k == "dot") return CursorStyle::Dot;
+    if (k == "paperplane" || k == "paper_plane" || k == "plane") return CursorStyle::PaperPlane;
     return CursorStyle::Skydive;
 }
 
@@ -398,6 +401,7 @@ bool ConfigManager::Load() {
     ExtractJsonFloat(content, "morphOutMs", config_.morphOutMs);
     ExtractJsonBool(content, "pauseInFullscreen", config_.pauseInFullscreen);
     ExtractJsonBool(content, "clickPulse", config_.clickPulse);
+    ExtractJsonBool(content, "keepArrowOrientation", config_.keepArrowOrientation);
     ExtractJsonBool(content, "physicsMotionBlur", config_.physicsMotionBlur);
     ExtractJsonBool(content, "shakeToLocate", config_.shakeToLocate);
     ExtractJsonBool(content, "excludeFromCapture", config_.excludeFromCapture);
@@ -516,6 +520,7 @@ bool ConfigManager::Save() const {
     ofs << "  \"morphOutMs\": " << config_.morphOutMs << ",\n";
     ofs << "  \"pauseInFullscreen\": " << (config_.pauseInFullscreen ? "true" : "false") << ",\n";
     ofs << "  \"clickPulse\": " << (config_.clickPulse ? "true" : "false") << ",\n";
+    ofs << "  \"keepArrowOrientation\": " << (config_.keepArrowOrientation ? "true" : "false") << ",\n";
     ofs << "  \"physicsMotionBlur\": " << (config_.physicsMotionBlur ? "true" : "false") << ",\n";
     ofs << "  \"shakeToLocate\": " << (config_.shakeToLocate ? "true" : "false") << ",\n";
     ofs << "  \"excludeFromCapture\": " << (config_.excludeFromCapture ? "true" : "false") << ",\n";

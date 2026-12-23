@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace fc {
 
@@ -585,8 +586,9 @@ MotionSnapshot MotionEngine::Step(
     if (morph_ > 0.9985f && targetMorph == 1.0f) morph_ = 1.0f;
 
     // Latch swipe winding direction ONLY during genuine high-speed morphed swipes (>= 0.35)
-    // so gentle left/right aiming NEVER produces unwanted wobble!
-    if (cfg.directionalRecovery) {
+    // when arrow orientation follows movement (suppressed when keepArrowOrientation is enabled).
+    const bool useDirectionalSpin = cfg.directionalRecovery && !cfg.keepArrowOrientation;
+    if (useDirectionalSpin) {
         if (morph_ >= 0.35f) {
             wasMorphedHigh_ = true;
             if (std::abs(curveSpinSmooth_) > 0.12f) {
@@ -654,30 +656,40 @@ MotionSnapshot MotionEngine::Step(
     float shapeEased = SmoothStep(0.0f, 1.0f, shapeBlendRaw_);
     float shapeBreathScale = 1.0f + 0.055f * std::sin(shapeEased * kPi) * (1.0f - morph_);
 
-    // 6. Rock-solid aiming orientation + CW/CCW winding-aware bloom recovery
-    // Keep arrow strictly locked to -116 deg until morph >= 0.14 so slow/micro moves NEVER wobble!
-    float orientBlend = SmoothStep(0.14f, 0.56f, morph_);
-    float spinOvershootRad = (cfg.directionalRecovery && morph_ < 0.45f)
-        ? (recoverySpinPulse_ * 0.22f * (1.0f - SmoothStep(0.0f, 0.45f, morph_)))
-        : 0.0f;
-    float targetRestAngle = kRestAngleRad + spinOvershootRad;
-    float desiredAngle = LerpAngle(targetRestAngle, moveAngle_, orientBlend);
-
-    float angleDelta = WrapAngleDelta(desiredAngle, renderAngle_);
-    if (cfg.directionalRecovery &&
-        (targetMorph < morph_ && morph_ > 0.14f && morph_ < 0.85f) &&
-        std::abs(latchedSpin_) > 0.22f &&
-        std::abs(angleDelta) > 1.75f) {
-        if (latchedSpin_ > 0.0f && angleDelta < 0.0f) {
-            angleDelta += kTwoPi;
-        } else if (latchedSpin_ < 0.0f && angleDelta > 0.0f) {
-            angleDelta -= kTwoPi;
+    // 6. Rock-solid aiming orientation + optional fixed-orientation mode (keepArrowOrientation)
+    if (cfg.keepArrowOrientation) {
+        float angleDelta = WrapAngleDelta(kRestAngleRad, renderAngle_);
+        if (std::abs(angleDelta) < 0.002f) {
+            renderAngle_ = kRestAngleRad;
+        } else {
+            float angleAlpha = 1.0f - std::exp(-dt / 0.035f);
+            renderAngle_ = WrapAngleDelta(renderAngle_ + angleDelta * angleAlpha, 0.0f);
         }
+    } else {
+        // Keep arrow strictly locked to -116 deg until morph >= 0.14 so slow/micro moves NEVER wobble!
+        float orientBlend = SmoothStep(0.14f, 0.56f, morph_);
+        float spinOvershootRad = (useDirectionalSpin && morph_ < 0.45f)
+            ? (recoverySpinPulse_ * 0.22f * (1.0f - SmoothStep(0.0f, 0.45f, morph_)))
+            : 0.0f;
+        float targetRestAngle = kRestAngleRad + spinOvershootRad;
+        float desiredAngle = LerpAngle(targetRestAngle, moveAngle_, orientBlend);
+
+        float angleDelta = WrapAngleDelta(desiredAngle, renderAngle_);
+        if (useDirectionalSpin &&
+            (targetMorph < morph_ && morph_ > 0.14f && morph_ < 0.85f) &&
+            std::abs(latchedSpin_) > 0.22f &&
+            std::abs(angleDelta) > 1.75f) {
+            if (latchedSpin_ > 0.0f && angleDelta < 0.0f) {
+                angleDelta += kTwoPi;
+            } else if (latchedSpin_ < 0.0f && angleDelta > 0.0f) {
+                angleDelta -= kTwoPi;
+            }
+        }
+        float angleTau = (morph_ > 0.14f) ? 0.019f : 0.056f;
+        float angleAlpha = 1.0f - std::exp(-dt / angleTau);
+        renderAngle_ += angleDelta * angleAlpha;
+        renderAngle_ = WrapAngleDelta(renderAngle_, 0.0f);
     }
-    float angleTau = (morph_ > 0.14f) ? 0.019f : 0.056f;
-    float angleAlpha = 1.0f - std::exp(-dt / angleTau);
-    renderAngle_ += angleDelta * angleAlpha;
-    renderAngle_ = WrapAngleDelta(renderAngle_, 0.0f);
 
     // 7. Smooth Auto-Hide Idle Cursor fade (0% CPU while waiting and while hidden!)
     double nextAutoHideWakeSec = -1.0;
@@ -835,10 +847,10 @@ MotionSnapshot MotionEngine::Step(
     snap.clickPulse = clickPulse;
     snap.clickX = clickPulseX_;
     snap.clickY = clickPulseY_;
-    snap.prevShape = static_cast<int>(prevShape_);
-    snap.currShape = static_cast<int>(currShape_);
+    snap.prevShape = std::to_underlying(prevShape_);
+    snap.currShape = std::to_underlying(currShape_);
     snap.shapeBlend = shapeEased;
-    snap.curveSpin = cfg.directionalRecovery
+    snap.curveSpin = useDirectionalSpin
         ? std::clamp(latchedSpin_ * std::sin(morph_ * kPi) + recoverySpinPulse_ * 0.5f, -1.0f, 1.0f)
         : 0.0f;
     snap.masterOpacity = SmoothStep(0.0f, 1.0f, idleFade_);

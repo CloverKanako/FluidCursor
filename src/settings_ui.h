@@ -80,7 +80,7 @@ private:
 
     // Owner-drawn graphical preview buttons (no dropdowns, no text labels!)
     static constexpr size_t kThemeCount = 6;
-    static constexpr size_t kCursorStyleCount = 4;
+    static constexpr size_t kCursorStyleCount = 5;
     static constexpr size_t kTrailStyleCount = 5;
     std::array<HWND, kThemeCount> btnThemeTiles_{};
     std::array<HWND, kCursorStyleCount> btnCursorTiles_{};
@@ -111,6 +111,7 @@ private:
     SliderRow sldTrailNodes_{};
 
     HWND chkPhysicsBlur_ = nullptr;
+    HWND chkKeepOrient_ = nullptr;
     HWND chkShakeLocate_ = nullptr;
     HWND chkExcludeCapture_ = nullptr;
     HWND chkClickPulse_ = nullptr;

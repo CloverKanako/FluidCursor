@@ -7,8 +7,11 @@
 
 namespace fc {
 
-inline constexpr const wchar_t* kAppVersionW = L"1.5.0";
-inline constexpr const char* kAppVersionA = "1.5.0";
+inline constexpr const wchar_t* kAppVersionW = L"1.6.0";
+inline constexpr const char* kAppVersionA = "1.6.0";
+
+// Standard upper-left pointer rest orientation (-116 deg in screen Y-down coords)
+inline constexpr float kRestAngleRad = -2.0245819f;
 
 enum class ThemePreset : int {
     Mist     = 0,  // Minimalist frosted translucent silver-white (matches reference video)
@@ -20,10 +23,11 @@ enum class ThemePreset : int {
 };
 
 enum class CursorStyle : int {
-    Skydive = 0,   // Signature rounded stemless Skydive dart
-    Classic = 1,   // Sleek modern pointed arrow with refined short stem
-    Osu     = 2,   // osu! inspired luminous ring + precision center dot
-    Dot     = 3    // Minimalist floating orb that stretches into comet trail
+    Skydive    = 0, // Signature rounded stemless Skydive dart
+    Classic    = 1, // Sleek modern pointed arrow with refined short stem
+    Osu        = 2, // osu! inspired luminous ring + precision center dot
+    Dot        = 3, // Minimalist floating orb that stretches into comet trail
+    PaperPlane = 4  // Minimalist folded origami paper plane dart
 };
 
 enum class TrailStyle : int {
@@ -75,7 +79,8 @@ struct AppConfig {
     bool hideSystemArrow = true;
     bool pauseInFullscreen = true;
     bool clickPulse = true;
-    bool directionalRecovery = true;  // CW/CCW curvature-aware bloom & angular settle (always enabled by default)
+    bool directionalRecovery = true;  // CW/CCW curvature-aware bloom & angular settle (when arrow rotates)
+    bool keepArrowOrientation = false;// Keep upright rest arrow orientation during morph & recovery (zero spin)
     bool physicsMotionBlur = false;   // Frame-displacement physical shutter motion blur trail mode
     bool shakeToLocate = false;       // macOS-style shake cursor rapidly to enlarge & locate
     bool excludeFromCapture = false;  // Hide overlay cursor from screenshots / screen capture (WDA_EXCLUDEFROMCAPTURE)

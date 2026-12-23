@@ -6,7 +6,7 @@
 
 轻量、极致丝滑的 Windows 动态变形指针与流光拖尾桌面工具 — **快速移动时箭头顺滑融进流线拖尾，停下来再自然舒展恢复为箭头**。
 
-A lightweight, GPU-accelerated Windows desktop cursor overlay built with native **C++20 + Direct3D 11 + DirectComposition + HLSL 2D SDF**. Your rounded dart pointer seamlessly melts into a sleek tapered comet trail during fast motion and smoothly blooms back into a crisp arrow when you stop.
+A lightweight, GPU-accelerated Windows desktop cursor overlay built with native **C++23 + Direct3D 11 + DirectComposition + HLSL 2D SDF**. Your rounded dart pointer seamlessly melts into a sleek tapered comet trail during fast motion and smoothly blooms back into a crisp arrow when you stop.
 
 ![FluidCursor Morph & Theme Preview](preview.png)
 
@@ -27,9 +27,10 @@ A lightweight, GPU-accelerated Windows desktop cursor overlay built with native 
   - **斜边质心液态变形 & 零微移晃动**：低速或轻微左右瞄准时箭头绝对锁定默认倾角、零尾迹不晃眼；高速甩动时箭头前端与底座同步向**斜边视觉质心**收拢融进拖尾，停下按顺/逆时针弧线自然旋正。
   - **两种拖尾物理引擎 + 最高 128 节点向心样条**：默认采用速度驱动平滑拖尾，也可在设置中一键切换 **物理运动模糊拖尾**（按帧间位移与帧间隔物理映射拖尾长度）；轨迹升级为 **向心 Catmull-Rom 样条（最高 128 节点）**，彻底消除大幅快甩时的段落感。
 - **原生图形设置面板、深度自定义、隐藏托盘与静止自动隐藏**：
-  - **纯图形预览按钮设置面板**：双击托盘或按 `Ctrl + Alt + S` 打开设置面板，**颜色主题（6 种）、指针样式（4 种）、拖尾风格（5 种）全部改为纯矢量可视化预览按钮**，所见即所得点击即切，告别繁琐下拉菜单；内置实时滑块、自定义 HEX 调色盘、版本号显示与一键检查更新。
+  - **纯图形预览按钮设置面板**：双击托盘或按 `Ctrl + Alt + S` 打开设置面板，**颜色主题（6 种）、指针样式（5 种）、拖尾风格（5 种）全部改为纯矢量可视化预览按钮**，所见即所得点击即切，告别繁琐下拉菜单；内置实时滑块、自定义 HEX 调色盘、版本号显示与一键检查更新。
   - **6 种颜色主题**：`mist`（极简雾白）、`skydive`（冰蓝清透）、`obsidian`（墨曜暗灰，高对比描边强化）、`pure`（极轻幽影）、`invert`（黑白双极高反差自适应，黑底白底均清晰可见）与 `custom`（自定义 HEX 配色）。
-  - **4 种指针样式**：`skydive`（圆角无柄箭头）、`classic`（经典带柄锐角箭头）、`osu`（osu! 风格圆环准星）、`dot`（极简悬浮光点）。
+  - **5 种指针样式**：`skydive`（圆角无柄箭头）、`classic`（经典带柄锐角箭头）、`osu`（osu! 风格圆环准星）、`dot`（极简悬浮光点）、`paperplane`（极简折纸飞机）。
+  - **变形朝向自由切换**：默认保留随移动方向偏转与顺/逆时针弧线回正动效；同时支持在设置中一键开启 **「变形时保持箭头朝向（不旋转）」**，收拢与展开全程保持左上倾角、减少视觉晃动，拖尾仍跟随实际轨迹。
   - **5 种拖尾风格 + 3 项高速特效**：`comet`（液态彗星流光）、`neon`（霓虹辉光丝带）、`beads`（osu! 光点尾迹）、`minimal`（极细轻盈丝线）、`fluid`（流体虹彩涡流），支持独立开关 **速度分级配色 / 空间斩击 / 火花粒子**。
   - **晃动鼠标放大定位 + 截图自动隐藏 + 快捷键可开关自定义**：支持 macOS 风格的快速晃动放大定位、一键在截屏/录屏中隐藏指针叠层（`WDA_EXCLUDEFROMCAPTURE`）、关闭或自定义全局快捷键、以及按前景进程名自动暂停的 `disabledProcesses` 黑名单。
   - **隐藏系统托盘图标 & 平滑静止自动隐藏**：支持一键隐藏托盘图标与 1 ~ 30 秒无操作渐隐恢复，隐藏期间 0% CPU / 0% GPU。
@@ -66,7 +67,7 @@ A lightweight, GPU-accelerated Windows desktop cursor overlay built with native 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
 | `preset` | `"mist"` | 预设主题：`mist` / `skydive` / `obsidian` / `pure` / `invert`（黑白高反差）/ `custom`（启用下方自定义 HEX 配色） |
-| `cursorStyle` | `"skydive"` | 指针样式：`skydive`（圆角无柄）/ `classic`（经典带柄）/ `osu`（圆环准星）/ `dot`（悬浮光点） |
+| `cursorStyle` | `"skydive"` | 指针样式：`skydive`（圆角无柄）/ `classic`（经典带柄）/ `osu`（圆环准星）/ `dot`（悬浮光点）/ `paperplane`（极简纸飞机） |
 | `trailStyle` | `"comet"` | 拖尾风格：`comet`（彗星流光）/ `neon`（霓虹丝带）/ `beads`（osu! 光点）/ `minimal`（极细丝线）/ `fluid`（流体虹彩涡流） |
 | `arrowSize` | `22.0` | 静止指针逻辑尺寸（DIP，自动按各屏幕 DPI 缩放） |
 | `trailWidth` | `10.5` | 拖尾头部直径（DIP） |
@@ -81,6 +82,7 @@ A lightweight, GPU-accelerated Windows desktop cursor overlay built with native 
 | `morphOutMs` | `120.0` | 停下恢复指针的过渡时间（毫秒） |
 | `pauseInFullscreen` | `true` | 全屏游戏和独立播放器自动暂停。Chrome、Edge、Firefox 等常见浏览器的网页全屏继续显示流动指针，播放器主动隐藏指针时仍跟随隐藏。未识别的浏览器可关闭此项。 |
 | `clickPulse` | `true` | 点击时微缩按压与柔和光环反馈 |
+| `keepArrowOrientation` | `false` | 开启后在变形融入和停下恢复时保持箭头默认左上朝向不旋转，拖尾仍跟随运动方向 |
 | `physicsMotionBlur` | `false` | 启用物理运动模糊模式（按真实快门曝光窗口与瞬时速度生成不拖沓的物理运动模糊拖尾） |
 | `shakeToLocate` | `false` | 快速晃动鼠标时平滑放大指针便于在大屏/多屏下快速定位 |
 | `excludeFromCapture` | `false` | 开启后通过 `WDA_EXCLUDEFROMCAPTURE` 在截图与录屏软件中自动隐藏自定义指针图层 |

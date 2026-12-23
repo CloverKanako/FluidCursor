@@ -57,7 +57,8 @@ $libs = @(
     "gdiplus.lib"
 ) -join " "
 
-$clCmd = "cl.exe /nologo /std:c++20 /EHsc /W4 /WX- /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN $optFlags /Fo`"build\\`" /Fe`"build\FluidCursor.exe`" $($sources -join ' ') /link $linkFlags $libs"
+$stdFlag = "/std:c++23preview"
+$clCmd = "cl.exe /nologo $stdFlag /EHsc /W4 /WX- /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN $optFlags /Fo`"build\\`" /Fe`"build\FluidCursor.exe`" $($sources -join ' ') /link $linkFlags $libs"
 
 $batFile = Join-Path $BuildDir "run_build.bat"
 @"
@@ -67,7 +68,7 @@ if errorlevel 1 exit /b 1
 $clCmd
 "@ | Set-Content -Path $batFile -Encoding ASCII
 
-Write-Host "Building FluidCursor (C++20 / D3D11 / DirectComposition)..." -ForegroundColor Cyan
+Write-Host "Building FluidCursor (C++23 / D3D11 / DirectComposition)..." -ForegroundColor Cyan
 Push-Location $ProjectRoot
 try {
     & cmd.exe /c "build\run_build.bat"
