@@ -1,4 +1,5 @@
 #include "cursor_guard.h"
+#include "cursor_visibility.h"
 
 #include <dwmapi.h>
 #include <magnification.h>
@@ -907,30 +908,44 @@ CursorGuardState CursorGuard::Update(
 
     CURSORINFO ci{};
     ci.cbSize = sizeof(ci);
-    if (!GetCursorInfo(&ci) || (ci.flags & CURSOR_SHOWING) == 0) {
-        SetCursorsHidden(false);
-        return result;
-    }
+    const bool cursorInfoOk = GetCursorInfo(&ci) != FALSE;
+    const bool showing = (ci.flags & CURSOR_SHOWING) != 0;
+    const bool systemSuppressed = (ci.flags & CURSOR_SUPPRESSED) != 0;
 
-    bool requestTopmost = false;
-    bool rawOccluded = IsPointOccludedAboveOverlays(cursorPt, overlayWindows, requestTopmost);
-    result.requestTopmostRefresh = requestTopmost;
-    if (rawOccluded != occludedState_) {
-        if (rawOccluded || (nowMs - lastOcclusionChangeMs_ >= 40)) {
-            occludedState_ = rawOccluded;
-            lastOcclusionChangeMs_ = nowMs;
+    // Even when a player has hidden its pointer, check the normal overlay
+    // safety conditions before retaining any transparent cursor slots.
+    if (cursorInfoOk && !systemSuppressed) {
+        bool requestTopmost = false;
+        bool rawOccluded = IsPointOccludedAboveOverlays(cursorPt, overlayWindows, requestTopmost);
+        result.requestTopmostRefresh = requestTopmost;
+        if (rawOccluded != occludedState_) {
+            if (rawOccluded || (nowMs - lastOcclusionChangeMs_ >= 40)) {
+                occludedState_ = rawOccluded;
+                lastOcclusionChangeMs_ = nowMs;
+            }
         }
     }
 
-    if (occludedState_) {
+    switch (DecideCursorVisibility(cursorInfoOk, showing, ci.hCursor != nullptr,
+                                   systemSuppressed,
+                                   occludedState_, wantHideSystemCursors)) {
+    case CursorVisibilityAction::RestoreAndSuspend:
         SetCursorsHidden(false);
         return result;
-    }
-
-    if (!wantHideSystemCursors) {
+    case CursorVisibilityAction::RetainAndSuspend:
+        // No cursor or trail is rendered, but leave existing transparent
+        // standard slots installed. Restoring them here exposes the native
+        // arrow if the app shows its pointer before the next render tick.
+        // Never install slots from scratch while the app hides its pointer,
+        // and always release the application-owned grab override.
+        RestoreGrabCursor();
+        return result;
+    case CursorVisibilityAction::RestoreAndTrail:
         SetCursorsHidden(false);
         result.mode = CursorControlMode::TrailOnly;
         return result;
+    case CursorVisibilityAction::HideAndDetect:
+        break;
     }
 
     // Hide all 11 standard system slots (including IDC_WAIT / IDC_APPSTARTING!)
