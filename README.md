@@ -8,6 +8,8 @@
 
 A lightweight Windows cursor overlay built with **C++23 and 2D signed distance fields**. The pointer melts into a tapered trail during fast motion and smoothly returns to its resting shape when you stop. CPU tile rendering and optional Direct3D 11 compute acceleration work together on the same frame.
 
+**Interface languages / 界面语言:** 中文、English、Deutsch、Español、Français、Italiano、Português、Русский. Choose a language in Settings or follow Windows automatically. [Add or edit translations](locales/README.md).
+
 ![FluidCursor Morph & Theme Preview](preview.png)
 
 > 离线预览依次展示 **极简雾白 × Skydive 圆角箭头 × 彗星流光**、**冰蓝清透 × 经典带柄箭头 × 霓虹丝带**、**自定义 HEX 霓虹粉 × osu! 圆环准星 × 光点尾迹**、**墨曜暗灰 × 极简光点** 以及 **流体虹彩涡流** 的速度变形全过程。

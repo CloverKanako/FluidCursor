@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Gdiplus {
@@ -80,6 +81,11 @@ private:
     void EnsurePreviewBitmaps();
     void RebuildLayout();
     void Paint(HDC hdc);
+    // Optional measurement observer used by the off-screen layout regression test.
+    struct TextBounds { float x, y, width, height; };
+    using TextAudit = std::function<void(std::wstring_view, TextBounds, bool)>;
+    void PaintCanvas(HDC hdc, int width, int height, const TextAudit& audit = {});
+    friend struct SettingsLayoutTest;
     void HandleClick(const HitItem& item);
     void UpdateSliderFromX(int sliderId, int mouseX, bool saveToDisk);
     void NudgeSlider(int sliderId, int stepDelta);

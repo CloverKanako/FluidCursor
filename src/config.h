@@ -61,6 +61,7 @@ struct ThemeColors {
 };
 
 struct AppConfig {
+    std::string language = "auto";
     ThemePreset preset = ThemePreset::Mist;
     CursorStyle cursorStyle = CursorStyle::Skydive;
     TrailStyle trailStyle = TrailStyle::Comet;

@@ -1,3 +1,4 @@
+#include "localization.h"
 #include "tray_ui.h"
 
 #include <algorithm>
@@ -138,7 +139,7 @@ bool TrayUI::Initialize(HWND hostHwnd, bool visible) {
     nid_.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     nid_.uCallbackMessage = WM_TRAY_ICON;
     nid_.hIcon = icon_;
-    std::wstring initTip = std::wstring(L"FluidCursor v") + kAppVersionW + L" - 双击打开设置 / 右键快捷菜单";
+    std::wstring initTip = std::wstring(L"FluidCursor v") + kAppVersionW + fc::i18n::Tr(L" - Double-click for settings / right-click for menu");
     wcsncpy_s(nid_.szTip, initTip.c_str(), _TRUNCATE);
 
     if (visible) {
@@ -179,7 +180,7 @@ void TrayUI::Shutdown() {
 void TrayUI::UpdateTooltip(bool enabled, ThemePreset preset) {
     if (!added_) return;
     std::wstring tip = std::wstring(L"FluidCursor v") + kAppVersionW + L" - ";
-    tip += enabled ? PresetDisplayName(preset) : L"已暂停";
+    tip += enabled ? PresetDisplayName(preset) : fc::i18n::Tr(L"Paused");
     wcsncpy_s(nid_.szTip, tip.c_str(), _TRUNCATE);
     nid_.uFlags = NIF_TIP;
     Shell_NotifyIconW(NIM_MODIFY, &nid_);
@@ -195,115 +196,115 @@ void TrayUI::ShowContextMenu(
     HMENU menu = CreatePopupMenu();
     if (!menu) return;
 
-    AppendMenuW(menu, MF_STRING, CMD_OPEN_SETTINGS, L"打开设置面板...\tCtrl+Alt+S");
+    AppendMenuW(menu, MF_STRING, CMD_OPEN_SETTINGS, fc::i18n::Tr(L"Open Settings...\tCtrl+Alt+S"));
     SetMenuDefaultItem(menu, CMD_OPEN_SETTINGS, FALSE);
     AppendMenuW(menu, MF_STRING | (enabled ? MF_CHECKED : 0),
-                CMD_TOGGLE_ENABLE, L"启用动态变形拖尾\tCtrl+Alt+M");
+                CMD_TOGGLE_ENABLE, fc::i18n::Tr(L"Dynamic cursor effects\tCtrl+Alt+M"));
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
     const ThemePreset activePreset = cfg.DetectMatchingPreset();
     HMENU themeMenu = CreatePopupMenu();
     AppendMenuW(themeMenu, MF_STRING | (activePreset == ThemePreset::Skydive ? MF_CHECKED : 0),
-                CMD_PRESET_SKYDIVE, L"冰蓝流光（全特效流光）");
+                CMD_PRESET_SKYDIVE, fc::i18n::Tr(L"Ice Blue (full effects)"));
     AppendMenuW(themeMenu, MF_STRING | (activePreset == ThemePreset::Mist ? MF_CHECKED : 0),
-                CMD_PRESET_MIST, L"极简雾银（素净彗星）");
+                CMD_PRESET_MIST, fc::i18n::Tr(L"Minimal Silver (clean comet)"));
     AppendMenuW(themeMenu, MF_STRING | (activePreset == ThemePreset::Pure ? MF_CHECKED : 0),
-                CMD_PRESET_PURE, L"霓虹流体（纸飞机虹彩）");
+                CMD_PRESET_PURE, fc::i18n::Tr(L"Neon Fluid (iridescent paper plane)"));
     AppendMenuW(themeMenu, MF_STRING | (activePreset == ThemePreset::Obsidian ? MF_CHECKED : 0),
-                CMD_PRESET_OBSIDIAN, L"墨曜高反差（浅色办公）");
+                CMD_PRESET_OBSIDIAN, fc::i18n::Tr(L"Obsidian Contrast (light office)"));
     AppendMenuW(themeMenu, MF_STRING | (activePreset == ThemePreset::Invert ? MF_CHECKED : 0),
-                CMD_PRESET_INVERT, L"黑白自适应（深浅通吃）");
+                CMD_PRESET_INVERT, fc::i18n::Tr(L"Adaptive B/W (universal)"));
     AppendMenuW(themeMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(themeMenu, MF_STRING | (activePreset == ThemePreset::Custom ? MF_CHECKED : 0),
-                CMD_PRESET_CUSTOM, L"自定义配置");
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(themeMenu), L"快捷预设");
+                CMD_PRESET_CUSTOM, fc::i18n::Tr(L"Custom"));
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(themeMenu), fc::i18n::Tr(L"Visual presets"));
 
     HMENU styleMenu = CreatePopupMenu();
     AppendMenuW(styleMenu, MF_STRING | (cfg.cursorStyle == CursorStyle::Skydive ? MF_CHECKED : 0),
-                CMD_STYLE_SKYDIVE, L"Skydive 圆角无柄箭头");
+                CMD_STYLE_SKYDIVE, fc::i18n::Tr(L"Skydive Rounded Arrow"));
     AppendMenuW(styleMenu, MF_STRING | (cfg.cursorStyle == CursorStyle::Classic ? MF_CHECKED : 0),
-                CMD_STYLE_CLASSIC, L"经典带柄锐角箭头");
+                CMD_STYLE_CLASSIC, fc::i18n::Tr(L"Classic Arrow"));
     AppendMenuW(styleMenu, MF_STRING | (cfg.cursorStyle == CursorStyle::Osu ? MF_CHECKED : 0),
-                CMD_STYLE_OSU, L"osu! 圆环准星");
+                CMD_STYLE_OSU, fc::i18n::Tr(L"osu! Ring"));
     AppendMenuW(styleMenu, MF_STRING | (cfg.cursorStyle == CursorStyle::Dot ? MF_CHECKED : 0),
-                CMD_STYLE_DOT, L"极简悬浮光点");
+                CMD_STYLE_DOT, fc::i18n::Tr(L"Minimal Dot"));
     AppendMenuW(styleMenu, MF_STRING | (cfg.cursorStyle == CursorStyle::PaperPlane ? MF_CHECKED : 0),
-                CMD_STYLE_PAPERPLANE, L"极简纸飞机");
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(styleMenu), L"指针样式");
+                CMD_STYLE_PAPERPLANE, fc::i18n::Tr(L"Paper Plane"));
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(styleMenu), fc::i18n::Tr(L"Pointer style"));
 
     HMENU trailMenu = CreatePopupMenu();
     AppendMenuW(trailMenu, MF_STRING | (cfg.trailStyle == TrailStyle::Comet ? MF_CHECKED : 0),
-                CMD_TRAIL_COMET, L"液态彗星流光（默认）");
+                CMD_TRAIL_COMET, fc::i18n::Tr(L"Liquid Comet (default)"));
     AppendMenuW(trailMenu, MF_STRING | (cfg.trailStyle == TrailStyle::Neon ? MF_CHECKED : 0),
-                CMD_TRAIL_NEON, L"霓虹辉光丝带");
+                CMD_TRAIL_NEON, fc::i18n::Tr(L"Neon Ribbon"));
     AppendMenuW(trailMenu, MF_STRING | (cfg.trailStyle == TrailStyle::Beads ? MF_CHECKED : 0),
-                CMD_TRAIL_BEADS, L"osu! 光点尾迹");
+                CMD_TRAIL_BEADS, fc::i18n::Tr(L"osu! Bead Trail"));
     AppendMenuW(trailMenu, MF_STRING | (cfg.trailStyle == TrailStyle::Minimal ? MF_CHECKED : 0),
-                CMD_TRAIL_MINIMAL, L"极细轻盈丝线");
+                CMD_TRAIL_MINIMAL, fc::i18n::Tr(L"Fine Line"));
     AppendMenuW(trailMenu, MF_STRING | (cfg.trailStyle == TrailStyle::Fluid ? MF_CHECKED : 0),
-                CMD_TRAIL_FLUID, L"流体虹彩涡流");
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(trailMenu), L"拖尾样式");
+                CMD_TRAIL_FLUID, fc::i18n::Tr(L"Iridescent Fluid"));
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(trailMenu), fc::i18n::Tr(L"Trail style"));
 
     HMENU morphMenu = CreatePopupMenu();
     AppendMenuW(morphMenu, MF_STRING | (cfg.morphAnimation == MorphAnimStyle::Grow ? MF_CHECKED : 0),
-                CMD_MORPH_GROW, L"顺势收展（保持形状，默认）");
+                CMD_MORPH_GROW, fc::i18n::Tr(L"Stretch (keep orientation, default)"));
     AppendMenuW(morphMenu, MF_STRING | (cfg.morphAnimation == MorphAnimStyle::Spin ? MF_CHECKED : 0),
-                CMD_MORPH_SPIN, L"弧线旋正（经典旋转）");
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(morphMenu), L"变形动画");
+                CMD_MORPH_SPIN, fc::i18n::Tr(L"Arc Return (classic spin)"));
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(morphMenu), fc::i18n::Tr(L"Morph animation"));
 
     HMENU hideMenu = CreatePopupMenu();
     bool ahOff = (cfg.autoHideDelaySec < 0.5f);
     bool ah2   = (cfg.autoHideDelaySec >= 0.5f && cfg.autoHideDelaySec < 3.5f);
     bool ah5   = (cfg.autoHideDelaySec >= 3.5f && cfg.autoHideDelaySec < 7.5f);
     bool ah10  = (cfg.autoHideDelaySec >= 7.5f);
-    AppendMenuW(hideMenu, MF_STRING | (ahOff ? MF_CHECKED : 0), CMD_AUTOHIDE_OFF, L"关闭（常显）");
-    AppendMenuW(hideMenu, MF_STRING | (ah2 ? MF_CHECKED : 0),   CMD_AUTOHIDE_2S,  L"静止 2 秒后渐隐");
-    AppendMenuW(hideMenu, MF_STRING | (ah5 ? MF_CHECKED : 0),   CMD_AUTOHIDE_5S,  L"静止 5 秒后渐隐");
-    AppendMenuW(hideMenu, MF_STRING | (ah10 ? MF_CHECKED : 0),  CMD_AUTOHIDE_10S, L"静止 10 秒后渐隐");
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(hideMenu), L"静止自动隐藏指针");
+    AppendMenuW(hideMenu, MF_STRING | (ahOff ? MF_CHECKED : 0), CMD_AUTOHIDE_OFF, fc::i18n::Tr(L"Off (always visible)"));
+    AppendMenuW(hideMenu, MF_STRING | (ah2 ? MF_CHECKED : 0),   CMD_AUTOHIDE_2S,  fc::i18n::Tr(L"Fade after 2 seconds"));
+    AppendMenuW(hideMenu, MF_STRING | (ah5 ? MF_CHECKED : 0),   CMD_AUTOHIDE_5S,  fc::i18n::Tr(L"Fade after 5 seconds"));
+    AppendMenuW(hideMenu, MF_STRING | (ah10 ? MF_CHECKED : 0),  CMD_AUTOHIDE_10S, fc::i18n::Tr(L"Fade after 10 seconds"));
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(hideMenu), fc::i18n::Tr(L"Idle auto-hide"));
 
     HMENU fxMenu = CreatePopupMenu();
     AppendMenuW(fxMenu, MF_STRING | (cfg.speedColors ? MF_CHECKED : 0),
-                CMD_TOGGLE_SPEED_COLORS, L"速度分级配色");
+                CMD_TOGGLE_SPEED_COLORS, fc::i18n::Tr(L"Speed colors"));
     AppendMenuW(fxMenu, MF_STRING | (cfg.slashEffect ? MF_CHECKED : 0),
-                CMD_TOGGLE_SLASH_EFFECT, L"高速空间斩击");
+                CMD_TOGGLE_SLASH_EFFECT, fc::i18n::Tr(L"Speed slash"));
     AppendMenuW(fxMenu, MF_STRING | (cfg.sparkParticles ? MF_CHECKED : 0),
-                CMD_TOGGLE_SPARKS, L"高速火花粒子");
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(fxMenu), L"高速视觉特效");
+                CMD_TOGGLE_SPARKS, fc::i18n::Tr(L"Spark particles"));
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(fxMenu), fc::i18n::Tr(L"Speed effects"));
 
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
     AppendMenuW(menu, MF_STRING | (cfg.hardwareCursorMode ? MF_CHECKED : 0),
-                CMD_TOGGLE_HARDWARE_CURSOR, L"全程 0 延迟硬件指针（仅拖尾）");
+                CMD_TOGGLE_HARDWARE_CURSOR, fc::i18n::Tr(L"Hardware pointer (trail only)"));
     AppendMenuW(menu, MF_STRING | (cfg.autoHardwareCursorInRemote ? MF_CHECKED : 0),
-                CMD_TOGGLE_AUTO_REMOTE_HW, L"远程自动 0 延迟（Parsec/RDP）");
+                CMD_TOGGLE_AUTO_REMOTE_HW, fc::i18n::Tr(L"Auto hardware cursor (Parsec/RDP)"));
     AppendMenuW(menu, MF_STRING | (cfg.physicsMotionBlur ? MF_CHECKED : 0),
-                CMD_TOGGLE_PHYSICS_BLUR, L"物理运动模糊拖尾（按帧位移）");
+                CMD_TOGGLE_PHYSICS_BLUR, fc::i18n::Tr(L"Physical motion blur (per frame movement)"));
     AppendMenuW(menu, MF_STRING | (cfg.shakeToLocate ? MF_CHECKED : 0),
-                CMD_TOGGLE_SHAKE_LOCATE, L"晃动鼠标放大定位");
+                CMD_TOGGLE_SHAKE_LOCATE, fc::i18n::Tr(L"Shake to locate"));
     AppendMenuW(menu, MF_STRING | (cfg.excludeFromCapture ? MF_CHECKED : 0),
-                CMD_TOGGLE_EXCLUDE_CAPTURE, L"截图时自动隐藏指针");
+                CMD_TOGGLE_EXCLUDE_CAPTURE, fc::i18n::Tr(L"Hide pointer in screenshots"));
     AppendMenuW(menu, MF_STRING | (cfg.clickPulse ? MF_CHECKED : 0),
-                CMD_TOGGLE_CLICK_PULSE, L"点击微光波纹反馈");
+                CMD_TOGGLE_CLICK_PULSE, fc::i18n::Tr(L"Click glow feedback"));
     AppendMenuW(menu, MF_STRING | (cfg.pauseInFullscreen ? MF_CHECKED : 0),
-                CMD_TOGGLE_FULLSCREEN, L"全屏自动暂停（浏览器除外）");
+                CMD_TOGGLE_FULLSCREEN, fc::i18n::Tr(L"Pause in fullscreen (except browsers)"));
     AppendMenuW(menu, MF_STRING | (cfg.enableHotkeys ? MF_CHECKED : 0),
-                CMD_TOGGLE_HOTKEYS, L"启用全局快捷键");
+                CMD_TOGGLE_HOTKEYS, fc::i18n::Tr(L"Enable global hotkeys"));
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
     AppendMenuW(menu, MF_STRING | (uiAccessActive ? MF_CHECKED : 0),
                 CMD_INSTALL_UIACCESS,
-                uiAccessActive ? L"已启用系统界面覆盖（点击卸载）..." : L"启用系统界面覆盖（开始菜单/控制栏/输入法）...");
+                uiAccessActive ? fc::i18n::Tr(L"System UI overlay enabled (click to uninstall)...") : fc::i18n::Tr(L"Enable system UI overlay (Start/controls/IME)..."));
     AppendMenuW(menu, MF_STRING | (cfg.hideTrayIcon ? MF_CHECKED : 0),
-                CMD_TOGGLE_HIDE_TRAY, L"隐藏托盘图标（再次运行 exe 可打开设置）");
-    AppendMenuW(menu, MF_STRING, CMD_OPEN_CONFIG, L"编辑参数配置 (config.json)...");
+                CMD_TOGGLE_HIDE_TRAY, fc::i18n::Tr(L"Hide tray icon (run exe to open settings)"));
+    AppendMenuW(menu, MF_STRING, CMD_OPEN_CONFIG, fc::i18n::Tr(L"Edit config.json..."));
     AppendMenuW(menu, MF_STRING | (IsAutoStartEnabled() ? MF_CHECKED : 0),
-                CMD_TOGGLE_AUTOSTART, L"开机自动启动");
-    std::wstring updLabel = std::wstring(L"检查更新 (v") + kAppVersionW + L")...";
+                CMD_TOGGLE_AUTOSTART, fc::i18n::Tr(L"Start with Windows"));
+    std::wstring updLabel = std::wstring(fc::i18n::Tr(L"Check updates (v")) + kAppVersionW + L")...";
     AppendMenuW(menu, MF_STRING, CMD_CHECK_UPDATES, updLabel.c_str());
-    AppendMenuW(menu, MF_STRING, CMD_RESTORE_CURSOR, L"立即重置系统光标");
+    AppendMenuW(menu, MF_STRING, CMD_RESTORE_CURSOR, fc::i18n::Tr(L"Restore cursors"));
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, CMD_EXIT, L"退出并恢复原生指针");
+    AppendMenuW(menu, MF_STRING, CMD_EXIT, fc::i18n::Tr(L"Exit and restore native cursor"));
 
     POINT pt{};
     GetCursorPos(&pt);
