@@ -1,5 +1,6 @@
 #include "config.h"
 #include "cursor_guard.h"
+#include "input_wake.h"
 #include "motion_engine.h"
 #include "d3d_renderer.h"
 #include "settings_ui.h"
@@ -478,7 +479,7 @@ private:
         if (!GetCursorPos(&pt)) return;
         double now = NowSec();
 
-        bool wake = false;
+        bool wake = fc::IsMiddleButtonEvent(m.usButtonFlags);
         {
             std::lock_guard<std::mutex> lk(inputMutex_);
             if (m.lLastX != 0 || m.lLastY != 0) {
@@ -497,7 +498,19 @@ private:
                 wake = true;
             }
         }
-        if (wake && renderSleeping_.load(std::memory_order_seq_cst)) {
+        if (fc::IsMiddleButtonEvent(m.usButtonFlags)) {
+            // The app may install its pan cursor after our Raw Input message.
+            // Arm a short, bounded poll; middle clicks are not click pulses.
+            ULONGLONG untilMs = middleCursorPollUntilMs_.load(std::memory_order_relaxed);
+            const ULONGLONG nextUntilMs = fc::ExtendMiddleCursorPollDeadline(untilMs, GetTickCount64());
+            while (untilMs < nextUntilMs &&
+                   !middleCursorPollUntilMs_.compare_exchange_weak(
+                       untilMs, nextUntilMs, std::memory_order_release, std::memory_order_relaxed)) {
+            }
+        }
+        if (wake) {
+            // Signal even while the renderer is busy: an auto-reset wake arriving
+            // before it waits would otherwise be lost.
             SetEvent(wakeEvent_);
         }
     }
@@ -1176,7 +1189,6 @@ private:
         frameSnap.sparks.reserve(MotionEngine::kMaxSparks);
 
         auto sleepUntilWakeOrChange = [&](DWORD timeoutMs) {
-            renderSleeping_.store(true, std::memory_order_seq_cst);
             bool hasPending = configDirty_.load(std::memory_order_seq_cst) ||
                               displayDirty_.load(std::memory_order_seq_cst);
             if (!hasPending) {
@@ -1184,14 +1196,12 @@ private:
                 hasPending = !pendingSamples_.empty() || !pendingClicks_.empty();
             }
             if (hasPending) {
-                renderSleeping_.store(false, std::memory_order_seq_cst);
                 return;
             }
 
             HANDLE waitHandles[3] = { stopEvent_, wakeEvent_, cfgChangeHandle };
             DWORD count = cfgChangeHandle ? 3u : 2u;
             DWORD res = WaitHandlesWithMessagePump(waitHandles, count, timeoutMs);
-            renderSleeping_.store(false, std::memory_order_seq_cst);
 
             if (cfgChangeHandle && res == WAIT_OBJECT_0 + 2) {
                 pendingCfgSignal = true;
@@ -1469,11 +1479,15 @@ private:
                     DWORD rem = (cfgRetryAtMs > tickMs) ? static_cast<DWORD>(cfgRetryAtMs - tickMs) : 1u;
                     timeoutMs = std::min(timeoutMs, std::max<DWORD>(1u, rem));
                 }
+                const ULONGLONG pollMs = fc::MiddleCursorFollowUpDelayMs(
+                    tickMs, middleCursorPollUntilMs_.load(std::memory_order_acquire));
+                if (pollMs != 0) {
+                    timeoutMs = std::min(timeoutMs, static_cast<DWORD>(pollMs));
+                }
                 sleepUntilWakeOrChange(timeoutMs);
             }
         }
 
-        renderSleeping_.store(false, std::memory_order_seq_cst);
         cursorGuard.Shutdown();
         renderer.Shutdown();
         if (cfgChangeHandle) FindCloseChangeNotification(cfgChangeHandle);
@@ -1504,8 +1518,8 @@ private:
     std::atomic<bool> menuOpen_{ false };
     std::atomic<bool> configDirty_{ false };
     std::atomic<bool> displayDirty_{ false };
+    std::atomic<ULONGLONG> middleCursorPollUntilMs_{ 0 };
     std::atomic<bool> updateCheckInFlight_{ false };
-    std::atomic<bool> renderSleeping_{ false };
 
     std::thread renderThread_;
 };

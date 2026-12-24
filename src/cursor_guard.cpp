@@ -46,12 +46,11 @@ static_assert(std::size(kSlots) == static_cast<size_t>(CursorShape::Grab));
 
 // The render thread normally owns this override. The emergency entry point
 // can also run on the UI thread. Never show a cursor we did not suppress.
-std::atomic<bool> grabHidden{false};
+GrabCursorOverride grabOverride;
 
 void RestoreGrabCursor() {
-    if (grabHidden.exchange(false) && !MagShowSystemCursor(TRUE)) {
-        grabHidden.store(true); // Retry after a secure desktop switch.
-    }
+    if (!grabOverride.BeginRestore()) return;
+    grabOverride.FinishRestore(MagShowSystemCursor(TRUE) != FALSE);
 }
 
 // Inspect the visible glyph, not its owning window or resource ID. The same
@@ -708,7 +707,7 @@ void CursorGuard::Shutdown() {
     if (magInitialized_) {
         MagUninitialize();
         magInitialized_ = false;
-        grabHidden.store(false);
+        if (grabOverride.CanReleaseForShutdown()) grabOverride.Reset();
     }
     grabCacheUntil_ = retryMagAfter_ = 0;
 
@@ -985,13 +984,13 @@ bool CursorGuard::TryAppCursor(HCURSOR cursor, ULONGLONG now, CursorShape& shape
 
     // An application-owned HCURSOR cannot be hidden via SetSystemCursor. This
     // temporary override leaves GetCursorInfo intact for the next frame.
-    if (!grabHidden.load()) {
+    if (!grabOverride.IsHidden()) {
         if (!magInitialized_) magInitialized_ = MagInitialize() != FALSE;
         if (!magInitialized_ || !MagShowSystemCursor(FALSE)) {
             retryMagAfter_ = now + 2000;
             return false;
         }
-        grabHidden.store(true);
+        grabOverride.OnHideSucceeded();
     }
     shape = cachedGrab_;
     // Some applications keep the open hand set for the entire drag.
@@ -1424,7 +1423,10 @@ CursorGuardState CursorGuard::Update(
     const bool standard = DetectShapeFromHandle(ci.hCursor, detected);
     const bool transparentClone = !standard && MatchTransparentSlotClone(ci.hCursor, nowMs, detected);
     const bool appShape = !standard && !transparentClone && TryAppCursor(ci.hCursor, nowMs, detected);
-    if (!appShape) RestoreGrabCursor();
+    if (ShouldAttemptGrabRestore(standard, transparentClone, appShape,
+                                 grabOverride.HasRestorePending())) {
+        RestoreGrabCursor();
+    }
     if (standard || transparentClone || appShape) {
         result.mode = CursorControlMode::CustomCursorAndTrail;
         result.shape = detected;
