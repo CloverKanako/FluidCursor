@@ -9,7 +9,7 @@ struct ExpectEntry {
     CursorShape expected;
 };
 
-bool VerifyDll(const wchar_t* path, const ExpectEntry* entries, size_t count, const char* label) {
+bool VerifyDll(const wchar_t* path, const ExpectEntry* entries, size_t count, const char* label, bool extraSizes = false) {
     HMODULE mod = LoadLibraryExW(path, nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
     if (!mod) {
         std::printf("SKIP %s (not found)\n", label);
@@ -17,21 +17,38 @@ bool VerifyDll(const wchar_t* path, const ExpectEntry* entries, size_t count, co
     }
     int okCount = 0;
     for (size_t i = 0; i < count; ++i) {
-        // Test all real Windows DPI cursor sizes (100%=32, 125%=40, 150%=48, 200%=64, 300%=96)
-        for (int sz : {32, 40, 48, 64, 96}) {
+        // Real Windows DPI and accessibility cursor sizes; inverse glyphs
+        // also cover intermediate sizes where resampling changes the mask.
+        std::vector<int> sizes{32, 40, 48, 64, 96};
+        if (extraSizes &&
+            (entries[i].expected == CursorShape::ColResize ||
+             entries[i].expected == CursorShape::RowResize ||
+             entries[i].expected == CursorShape::VertText))
+            sizes = {24,28,32,36,40,44,48,56,60,64,72,80,88,96,104,112,120,128,144,160,192,224,256};
+        for (int sz : sizes) {
             auto cur = static_cast<HCURSOR>(LoadImageW(mod, MAKEINTRESOURCEW(entries[i].id), IMAGE_CURSOR, sz, sz, 0));
-            if (!cur) continue;
-            CursorShape grabGot = fc::MatchGrabCursor(cur);
-            CursorShape got = (grabGot != CursorShape::Count) ? grabGot : fc::MatchPanCursor(cur);
-            DestroyCursor(cur);
-            if (got != entries[i].expected) {
-                std::printf("FAIL %s id=%d sz=%d: expected=%d got=%d\n",
-                            label, entries[i].id, sz,
-                            static_cast<int>(entries[i].expected), static_cast<int>(got));
+            if (!cur) {
+                std::printf("FAIL %s id=%d size=%d: missing resource\n", label, entries[i].id, sz);
                 FreeLibrary(mod);
                 return false;
             }
-            ++okCount;
+            auto detect = [](HCURSOR c) {
+                auto grab = fc::MatchGrabCursor(c);
+                return grab != CursorShape::Count ? grab : fc::MatchPanCursor(c);
+            };
+            CursorShape got = detect(cur);
+            auto copy = static_cast<HCURSOR>(CopyIcon(cur));
+            auto copied = copy ? detect(copy) : CursorShape::Count;
+            if (copy) DestroyCursor(copy);
+            DestroyCursor(cur);
+            if (got != entries[i].expected || copied != entries[i].expected) {
+                std::printf("FAIL %s id=%d sz=%d: expected=%d got=%d copy=%d\n",
+                            label, entries[i].id, sz,
+                            static_cast<int>(entries[i].expected), static_cast<int>(got), static_cast<int>(copied));
+                FreeLibrary(mod);
+                return false;
+            }
+            okCount += 2;
         }
     }
     FreeLibrary(mod);
@@ -62,9 +79,30 @@ int wmain(int argc, wchar_t** argv) {
     }
     std::printf("PASS system cursors negative & synonym test\n");
 
+    // A custom inverted brush/cross must remain native, even though its
+    // AND/XOR encoding is the same as the browser's resize glyphs.
+    BYTE andMask[128], xorMask[128]{};
+    std::fill_n(andMask, sizeof(andMask), 0xff);
+    for (int y = 3; y < 29; ++y) {
+        for (int x = 3; x < 29; ++x) {
+            if (x == 15 || y == 15 || (x-15)*(x-15)+(y-15)*(y-15) == 100)
+                xorMask[y*4 + x/8] |= static_cast<BYTE>(0x80 >> (x%8));
+        }
+    }
+    HCURSOR unknown = CreateCursor(GetModuleHandleW(nullptr), 15, 15, 32, 32, andMask, xorMask);
+    if (!unknown) return 1;
+    auto customShape = fc::MatchPanCursor(unknown);
+    DestroyCursor(unknown);
+    if (customShape != CursorShape::Count) {
+        std::puts("FAIL unknown inverted cursor was replaced");
+        return 1;
+    }
+    std::puts("PASS unknown inverted cursor remains native");
+
     static constexpr ExpectEntry kChrome[] = {
         { 50110, CursorShape::Alias   },
         { 50111, CursorShape::Cell    },
+        { 50112, CursorShape::ColResize },
         { 50113, CursorShape::Copy    },
         { 50116, CursorShape::PanE    },
         { 50117, CursorShape::PanAll  },
@@ -77,6 +115,8 @@ int wmain(int argc, wchar_t** argv) {
         { 50124, CursorShape::PanSE   },
         { 50125, CursorShape::PanSW   },
         { 50126, CursorShape::PanW    },
+        { 50127, CursorShape::RowResize },
+        { 50128, CursorShape::VertText },
         { 50129, CursorShape::ZoomIn  },
         { 50130, CursorShape::ZoomOut }
     };
@@ -105,7 +145,12 @@ int wmain(int argc, wchar_t** argv) {
     ok &= VerifyDll(L"C:\\Windows\\System32\\comctl32.dll", kComctl, std::size(kComctl), "comctl32.dll");
     ok &= VerifyDll(L"C:\\Windows\\System32\\ole32.dll", kOle, std::size(kOle), "ole32.dll");
     if (argc >= 2) {
-        ok &= VerifyDll(argv[1], kChrome, std::size(kChrome), "chrome.dll");
+        ok &= VerifyDll(argv[1], kChrome, std::size(kChrome), "chrome.dll", true);
     }
+    static constexpr ExpectEntry kWebView[] = {
+        {60762, CursorShape::ColResize}, {60778, CursorShape::RowResize}, {60779, CursorShape::VertText}
+    };
+    for (int i = 2; i < argc; ++i)
+        ok &= VerifyDll(argv[i], kWebView, std::size(kWebView), "msedge.dll", true);
     return ok ? 0 : 2;
 }

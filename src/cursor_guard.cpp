@@ -267,6 +267,8 @@ struct PanFeatures {
     uint64_t silhouette = 0;
     uint64_t dark = 0;
     int aspect = 0;
+    bool inverted = false;
+    uint64_t inverseKey = 0;
 };
 
 PanFeatures ReadPanFeatures(HCURSOR cursor) {
@@ -306,13 +308,26 @@ PanFeatures ReadPanFeatures(HCURSOR cursor) {
             auto lum = [](DWORD p) {
                 return (int(p & 255) + 2 * int((p >> 8) & 255) + int((p >> 16) & 255)) / 4;
             };
+            // Monochrome AND/XOR cursors can invert the background: white over
+            // black and black over white. The normal silhouette detector must
+            // not interpret those as ordinary opaque pixels. Only accept a
+            // cursor made entirely of transparent and inverting pixels here.
+            bool pureInverse = monochrome;
+            bool hasInverse = false;
+            for (int i = 0; i < w * h && pureInverse; ++i) {
+                const int bk = lum(pixels[i]);
+                const int wh = lum(pixels[i + w * h]);
+                if (bk == 255 && wh == 0) hasInverse = true;
+                else if (bk != 0 || wh != 255) pureInverse = false;
+            }
+            pureInverse = pureInverse && hasInverse;
             int left = w, top = h, right = -1, bottom = -1;
             for (int i = 0; i < w * h; ++i) {
                 const int bk = lum(pixels[i]);
                 const int wh = lum(pixels[i + w * h]);
                 const int tr = wh - bk;
-                if (tr > 127 || tr < 0) { pixels[i] = 0; continue; }
-                pixels[i] = (bk + wh >= 255) ? 2 : 1; // 1=dark, 2=light
+                if (tr > 127 || (tr < 0 && !pureInverse)) { pixels[i] = 0; continue; }
+                pixels[i] = pureInverse ? 1 : (bk + wh >= 255) ? 2 : 1; // 1=dark, 2=light
                 left = std::min(left, i % w);
                 right = std::max(right, i % w);
                 top = std::min(top, i / w);
@@ -320,7 +335,8 @@ PanFeatures ReadPanFeatures(HCURSOR cursor) {
             }
             const int cw = right - left + 1;
             const int ch = bottom - top + 1;
-            if (cw >= 5 && ch >= 5) {
+            if ((cw >= 5 && ch >= 5) || (pureInverse && cw >= 2 && ch >= 2)) {
+                out.inverted = pureInverse;
                 int cTot[64]{}, cDark[64]{};
                 for (int y = 0; y < 32; ++y) {
                     const int row = (top + (2 * y + 1) * ch / 64) * w + left;
@@ -337,6 +353,17 @@ PanFeatures ReadPanFeatures(HCURSOR cursor) {
                     if (cDark[i] >= 3) out.dark |= 1ULL << i;
                 }
                 out.aspect = 100 * cw / ch;
+                if (pureInverse) {
+                    // Exact fingerprint of the normalized 16x16 inverse mask.
+                    // Independent of resource IDs and transparent padding.
+                    out.inverseKey = 14695981039346656037ULL;
+                    for (int y = 0; y < 16; ++y) {
+                        for (int x = 0; x < 16; ++x) {
+                            const DWORD px = pixels[(top + (2*y+1)*ch/32)*w + left + (2*x+1)*cw/32];
+                            out.inverseKey = (out.inverseKey ^ (px ? 1ULL : 0ULL)) * 1099511628211ULL;
+                        }
+                    }
+                }
             }
         }
     }
@@ -350,6 +377,36 @@ PanFeatures ReadPanFeatures(HCURSOR cursor) {
 // and native Windows comctl32 without misclassifying system cursors, brushes, or grab hands.
 CursorShape MatchPanCursor(HCURSOR cursor) {
     const PanFeatures f = ReadPanFeatures(cursor);
+    if (f.inverted) {
+        // Chromium col_resize.cur, row_resize.cur and vertical_text.cur, as
+        // rendered by Win32 at common cursor sizes (24..256 px). Match exact
+        // normalized masks + aspect ranges; unknown XOR cursors fail open.
+        static constexpr uint64_t column[] = {
+            0x00476fa90358de4dULL, 0x1701a84ee312d625ULL, 0x22118e75380a689dULL,
+            0x2f489a0443446477ULL, 0x4cfbc6c5b06e1025ULL, 0x928bb9466f2f21f1ULL,
+            0xa4751877510e9739ULL, 0xb1517e50640da9b7ULL, 0xb8823c9ed61ccc42ULL,
+            0xbd480822e3b01fbdULL, 0xf1f0bb5c0387cf89ULL, 0xfa5bfc2308ae8f01ULL,
+            0xfabb9f1520e5f515ULL
+        };
+        static constexpr uint64_t row[] = {
+            0x09b6f1acf5ca82b9ULL, 0x0a53d67711ada820ULL, 0x0d0c8bd1a09b3829ULL,
+            0x15bd936ce1bf7adfULL, 0x1706d2f8ba880345ULL, 0x40a10594e94f8431ULL,
+            0x78affc3e20618385ULL, 0xa2f7852d1e3bda9dULL, 0xb1f4ebaad618ac8bULL,
+            0xb702c24e8e1ca819ULL, 0xc61731bc65ee1d55ULL, 0xe6a1a1380321d9c7ULL,
+            0xf597f7097f4f0e67ULL
+        };
+        static constexpr uint64_t verticalText[] = {
+            0x6c55f6e3e5713625ULL, 0x8117fbd8742fed25ULL, 0x89135ebb23c24205ULL,
+            0xa793b7bc7dfeccefULL, 0xf41e0868ecb12e25ULL
+        };
+        if (f.aspect >= 115 && f.aspect <= 135)
+            for (auto key : column) if (f.inverseKey == key) return CursorShape::ColResize;
+        if (f.aspect >= 75 && f.aspect <= 90)
+            for (auto key : row) if (f.inverseKey == key) return CursorShape::RowResize;
+        if (f.aspect >= 230 && f.aspect <= 290)
+            for (auto key : verticalText) if (f.inverseKey == key) return CursorShape::VertText;
+        return CursorShape::Count;
+    }
     if (!f.aspect || !f.silhouette || !f.dark) return CursorShape::Count;
 
     struct PanRef {
