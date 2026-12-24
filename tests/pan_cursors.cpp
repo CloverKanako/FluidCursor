@@ -7,6 +7,7 @@ using fc::CursorShape;
 struct ExpectEntry {
     int id;
     CursorShape expected;
+    bool extra = false;
 };
 
 bool VerifyDll(const wchar_t* path, const ExpectEntry* entries, size_t count, const char* label, bool extraSizes = false) {
@@ -20,11 +21,13 @@ bool VerifyDll(const wchar_t* path, const ExpectEntry* entries, size_t count, co
         // Real Windows DPI and accessibility cursor sizes; inverse glyphs
         // also cover intermediate sizes where resampling changes the mask.
         std::vector<int> sizes{32, 40, 48, 64, 96};
-        if (extraSizes &&
+        if (entries[i].extra || (extraSizes &&
             (entries[i].expected == CursorShape::ColResize ||
              entries[i].expected == CursorShape::RowResize ||
-             entries[i].expected == CursorShape::VertText))
-            sizes = {24,28,32,36,40,44,48,56,60,64,72,80,88,96,104,112,120,128,144,160,192,224,256};
+             entries[i].expected == CursorShape::VertText))) {
+            sizes = {32,36,40,44,48,56,60,64,72,80,88,96,104,112,120,128,144,160,192,224,256};
+            if (!entries[i].extra) sizes.insert(sizes.begin(), {24,28});
+        }
         for (int sz : sizes) {
             auto cur = static_cast<HCURSOR>(LoadImageW(mod, MAKEINTRESOURCEW(entries[i].id), IMAGE_CURSOR, sz, sz, 0));
             if (!cur) {
@@ -121,6 +124,8 @@ int wmain(int argc, wchar_t** argv) {
         { 50130, CursorShape::ZoomOut }
     };
     static constexpr ExpectEntry kComctl[] = {
+        { 104, CursorShape::Copy, true},
+        { 105, CursorShape::Arrow, true},
         { 106, CursorShape::ColResize },
         { 107, CursorShape::ColResize },
         { 108, CursorShape::Hand      },
@@ -138,17 +143,25 @@ int wmain(int argc, wchar_t** argv) {
         { 135, CursorShape::RowResize }
     };
     static constexpr ExpectEntry kOle[] = {
-        { 1, CursorShape::No }
+        { 1, CursorShape::No },
+        { 3, CursorShape::Copy, true}, { 4, CursorShape::Alias, true},
+        { 6, CursorShape::Copy, true}, { 7, CursorShape::Alias, true}
     };
 
+    static constexpr ExpectEntry kIEFrame[] = {
+        {103, CursorShape::No, true}, {642, CursorShape::No, true}, {845, CursorShape::ZoomIn, true}, {846, CursorShape::ZoomOut, true}
+    };
     bool ok = true;
     ok &= VerifyDll(L"C:\\Windows\\System32\\comctl32.dll", kComctl, std::size(kComctl), "comctl32.dll");
     ok &= VerifyDll(L"C:\\Windows\\System32\\ole32.dll", kOle, std::size(kOle), "ole32.dll");
+    ok &= VerifyDll(L"C:\\Windows\\System32\\ieframe.dll", kIEFrame, std::size(kIEFrame), "ieframe.dll");
     if (argc >= 2) {
         ok &= VerifyDll(argv[1], kChrome, std::size(kChrome), "chrome.dll", true);
     }
     static constexpr ExpectEntry kWebView[] = {
-        {60762, CursorShape::ColResize}, {60778, CursorShape::RowResize}, {60779, CursorShape::VertText}
+        {60762, CursorShape::ColResize}, {60766, CursorShape::Cross, true},
+        {60778, CursorShape::RowResize}, {60779, CursorShape::VertText},
+        {60783, CursorShape::Count, true}, {60784, CursorShape::Count, true}
     };
     for (int i = 2; i < argc; ++i)
         ok &= VerifyDll(argv[i], kWebView, std::size(kWebView), "msedge.dll", true);
