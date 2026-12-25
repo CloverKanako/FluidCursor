@@ -174,12 +174,15 @@ Pop-Location
 
 ---
 
-## Code Signing Policy / 代码签名与安全说明
+## Code signing policy
 
-- Free open-source Windows binaries built via GitHub Actions are published with matching `SHA256SUMS.txt` checksums so anyone can verify build provenance or compile directly from source with `.\build.ps1`.
-- Because FluidCursor registers Raw Input mouse hooks and replaces system cursors via documented Win32 APIs (`RegisterRawInputDevices`, `SetSystemCursor`), unsigned builds may occasionally trigger heuristic warnings in Windows Defender.
-- **Planned Open-Source Code Signing**: Free code signing for official release binaries is intended to be provided by [SignPath.io](https://signpath.io/), with certificates provided by the [SignPath Foundation](https://signpath.org/). Signed releases will only be produced from automated GitHub Actions builds triggered by repository maintainers on verified release tags, with no secret keys stored on developer machines.
-- This project does not collect, transmit, or sell any user telemetry or personal data; the only optional network request is checking `api.github.com/repos/lyfiiu/FluidCursor/releases/latest` when you manually click **Check for updates**.
+- **Code Signing Service**: Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org) *(application submitted; portable releases also publish matching `SHA256SUMS.txt` checksums built transparently via GitHub Actions)*.
+- **Team Roles**:
+  - **Committers and reviewers**: [@lyfiiu](https://github.com/lyfiiu)
+  - **Approvers**: [@lyfiiu](https://github.com/lyfiiu)
+- **Build Integrity**: Official Windows release binaries are built exclusively from this public source repository via automated GitHub Actions workflows (`.github/workflows/build.yml`) on tagged releases, with manual maintainer approval required for every release signing request.
+- **Privacy Policy**: This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. FluidCursor collects no telemetry or personal data; the only optional network request queries `api.github.com/repos/lyfiiu/FluidCursor/releases/latest` when the user manually clicks **Check for updates**.
+- **Security & Antivirus Notice**: Because FluidCursor uses documented Win32 APIs (`RegisterRawInputDevices`, `SetSystemCursor`) for mouse tracking and cursor replacement, unsigned builds may occasionally trigger heuristic warnings in Windows Defender. Users can verify `SHA256SUMS.txt` or build directly from source with `.\build.ps1`.
 
 ## License
 

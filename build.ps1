@@ -21,9 +21,55 @@ if (-not (Test-Path $vcvars)) {
     throw "vcvars64.bat not found at $vcvars"
 }
 
-# Compile app icon and built-in catalogs as read-only resources, so the single executable
-# has a crisp multi-res Explorer/tray icon and retains translations without a locales directory.
-$rcLines = @('101 ICON "assets\\FluidCursor.ico"')
+# Parse application version from src\config.h so PE VERSIONINFO metadata stays in sync
+# (required by Windows Explorer properties and SignPath Foundation artifact metadata rules).
+$configHeader = Get-Content (Join-Path $ProjectRoot "src\config.h") -Raw
+if ($configHeader -match 'kAppVersionA\s*=\s*"(\d+)\.(\d+)\.(\d+)"') {
+    $verMajor = [int]$Matches[1]
+    $verMinor = [int]$Matches[2]
+    $verPatch = [int]$Matches[3]
+    $verString = "$verMajor.$verMinor.$verPatch"
+} else {
+    throw "Could not parse kAppVersionA from src\config.h"
+}
+
+# Compile app icon, PE VERSIONINFO metadata, and built-in locale catalogs as read-only resources,
+# so the single executable has a crisp multi-res Explorer/tray icon, valid version metadata,
+# and retains translations without an external locales directory.
+$rcHeader = @"
+#include <winver.h>
+
+101 ICON "assets\\FluidCursor.ico"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION $verMajor,$verMinor,$verPatch,0
+ PRODUCTVERSION $verMajor,$verMinor,$verPatch,0
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+ FILEFLAGS 0x0L
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "FluidCursor Contributors\0"
+            VALUE "FileDescription", "FluidCursor - Dynamic Morphing Cursor\0"
+            VALUE "FileVersion", "$verString.0\0"
+            VALUE "InternalName", "FluidCursor\0"
+            VALUE "LegalCopyright", "MIT License - lyfiiu\0"
+            VALUE "OriginalFilename", "FluidCursor.exe\0"
+            VALUE "ProductName", "FluidCursor\0"
+            VALUE "ProductVersion", "$verString\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END
+"@
 $localeResources = Get-ChildItem (Join-Path $ProjectRoot "locales") -File -Filter "*.json" |
     Sort-Object Name | ForEach-Object {
         if ($_.BaseName -notmatch '^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$' -or $_.BaseName.Length -gt 35) {
@@ -31,7 +77,7 @@ $localeResources = Get-ChildItem (Join-Path $ProjectRoot "locales") -File -Filte
         }
         'LOCALE_{0} FC_LOCALE "locales\\{1}"' -f $_.BaseName.Replace("-", "_"), $_.Name
     }
-($rcLines + $localeResources) | Set-Content -Path (Join-Path $BuildDir "locales.rc") -Encoding ASCII
+(@($rcHeader) + $localeResources) | Set-Content -Path (Join-Path $BuildDir "locales.rc") -Encoding ASCII
 
 $sources = @(
     "src\main.cpp",
