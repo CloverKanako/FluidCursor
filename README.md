@@ -84,6 +84,16 @@ A lightweight Windows cursor overlay built with **C++23 and 2D signed distance f
 
 ---
 
+## Windows x64 便携版自动更新
+
+建议从 **FluidCursor.AutoUpdate.exe** 启动，需安装 .NET 10 x64 运行时。此版本的 FluidCursor.exe 也会调用同目录的更新器。在本版本中重新开启「开机启动」会将启动项指向启动器。UIAccess 安装版和管理员运行不走该更新流程。macOS 使用[独立的 Swift 更新器](macos/README.md)。
+
+- 首次运行 5 秒后检查 GitHub 最新正式版，之后每 24 小时自动检查一次。上次检查时间保存在同目录的 .last-update-check，重启应用会沿用剩余间隔。找到较新版本后，下载 Windows 便携 ZIP 到内存并比对 GitHub API 的 SHA-256。正常退出后核对程序产品和版本，更新主程序及语言包，下次启动生效。不会自动运行下载的脚本。摘要校验依赖同一 GitHub 发布源。
+- 在程序旁创建名为 `disable-auto-update` 的空文件即可禁用，删除后重新启动即可恢复。托盘菜单「检查更新」可随时手动检查，检查和下载时显示进度状态。校验通过后，同一位置变为「更新并重启」，点击后正常退出、安装并重新启动。若直接退出则安装后保持关闭。禁用自动更新时保留原来的手动检查功能。如果安装了未集成更新器的版本，可继续通过独立启动器自动更新，但托盘菜单取决于主程序版本。可在程序目录查看 `update.log` 中的最近更新结果或错误。
+- 根据新包模板补全配置，按当前源码中的类型、取值范围及兼容规则修复配置。将 `recoveryStyle` 或 `keepArrowOrientation` 迁到 `morphAnimation`，移除明确停用的 `hideSystemArrow` 和 `directionalRecovery`。保留合法值与未知字段。未来若引入新命名或更改校验范围，需同步修改 updater/Configuration.cs 并重新构建更新器。
+- 配置相同则不写盘，配置缺失时自动创建，解析失败时取消升级。替换前的文件保存在同目录的 `.backup-*` 内，替换失败时尝试回滚。确认正常运行后可自行清理备份。
+- 构建后在仓库根目录运行 `dotnet run --project tests/updater` 进行离线测试。追加 `-- --live` 可在 build 临时目录中验证真实发布包，不运行下载的程序。
+
 ## 配置参数 (`config.json`)
 
 | 参数 | 默认值 | 说明 |
@@ -151,7 +161,7 @@ powershell -ExecutionPolicy Bypass -File .\uninstall_uiaccess.ps1
 
 ## 从源码编译 / Build from Source
 
-需要 Visual Studio 2022（含「使用 C++ 的桌面开发」工作负载）与 Windows 10/11 SDK：
+需要 .NET 10 SDK、Visual Studio 2022（含「使用 C++ 的桌面开发」工作负载）与 Windows 10/11 SDK：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\build.ps1
@@ -181,7 +191,7 @@ Pop-Location
   - **Committers and reviewers**: [@lyfiiu](https://github.com/lyfiiu)
   - **Approvers**: [@lyfiiu](https://github.com/lyfiiu)
 - **Build Integrity**: Official Windows release binaries are built exclusively from this public source repository via automated GitHub Actions workflows (`.github/workflows/build.yml`) on tagged releases, with manual maintainer approval required for every release signing request.
-- **Privacy Policy**: This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. FluidCursor collects no telemetry or personal data; the only optional network request queries `api.github.com/repos/lyfiiu/FluidCursor/releases/latest` when the user manually clicks **Check for updates**.
+- **Privacy Policy** The Windows portable and macOS builds automatically check api.github.com and download newer releases from GitHub unless disabled via the disable-auto-update file. Manual checks remain available. No settings or telemetry are sent.
 - **Security & Antivirus Notice**: Because FluidCursor uses documented Win32 APIs (`RegisterRawInputDevices`, `SetSystemCursor`) for mouse tracking and cursor replacement, unsigned builds may occasionally trigger heuristic warnings in Windows Defender. Users can verify `SHA256SUMS.txt` or build directly from source with `.\build.ps1`.
 
 ## License

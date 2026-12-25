@@ -171,3 +171,7 @@ Write-Host "Build succeeded: $outExe" -ForegroundColor Green
 Get-Item $outExe | Select-Object Name, Length, LastWriteTime
 
 Copy-Item -Path (Join-Path $ProjectRoot "locales") -Destination $BuildDir -Recurse -Force
+
+# The independent launcher keeps updating even after installing a stock upstream exe.
+dotnet publish "$ProjectRoot\updater\Updater.csproj" -c Release --no-self-contained -o $BuildDir
+if ($LASTEXITCODE -ne 0) { throw "Updater build failed" }

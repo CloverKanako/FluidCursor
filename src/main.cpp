@@ -13,6 +13,7 @@
 #include <Windows.h>
 #include <dwmapi.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <objbase.h>
 #include <timeapi.h>
 #include <winhttp.h>
@@ -44,6 +45,7 @@ namespace {
 using namespace fc;
 
 constexpr UINT WM_APP_UPDATE_TRAY      = WM_APP + 20;
+constexpr UINT WM_APP_UPDATE_RESULT    = WM_APP + 24;
 constexpr UINT WM_APP_OPEN_SETTINGS    = WM_APP + 23;
 
 struct HardwareCursorVisualKey {
@@ -304,6 +306,7 @@ public:
             return 1;
         }
 
+        StartUpdater();
         RegisterRawMouseInput();
         ApplyHotkeys(configMgr_->Get());
 
@@ -357,6 +360,23 @@ public:
     }
 
 private:
+    void StartUpdater() const {
+        if (uiAccessActive_ || IsUserAnAdmin()) return;
+        const auto dir = GetExeDirectory();
+        const auto exe = dir + L"\\FluidCursor.AutoUpdate.exe";
+        if (GetFileAttributesW((dir + L"\\disable-auto-update").c_str()) != INVALID_FILE_ATTRIBUTES ||
+            GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) return;
+        std::wstring cmd = L"\"" + exe + L"\" --watch " + std::to_wstring(GetCurrentProcessId());
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi{};
+        if (CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE,
+                           BELOW_NORMAL_PRIORITY_CLASS, nullptr, dir.c_str(), &si, &pi)) {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        }
+    }
+
     void SpawnCursorGuardian() const {
         wchar_t exePath[MAX_PATH]{};
         if (GetModuleFileNameW(nullptr, exePath, MAX_PATH) == 0) return;
@@ -924,8 +944,23 @@ private:
             SetEvent(wakeEvent_);
             break;
         case CMD_CHECK_UPDATES:
-            CheckForUpdatesAsync();
+        case CMD_UPDATE_RESTART: {
+            bool restart = cmd == CMD_UPDATE_RESTART;
+            auto name = (restart ? L"Local\\FluidCursor_Restart_" : L"Local\\FluidCursor_Check_")
+                        + std::to_wstring(GetCurrentProcessId());
+            HANDLE request = OpenEventW(EVENT_MODIFY_STATE, FALSE, name.c_str());
+            bool sent = request && SetEvent(request);
+            if (request) CloseHandle(request);
+            if (!sent) {
+                if (!restart) CheckForUpdatesAsync(); // Standalone exe or automatic updates disabled.
+                else {
+                    tray_.updateState = UpdateState::Idle;
+                    MessageBoxW(hostHwnd_, fc::i18n::Tr(L"Updater unavailable or disabled."),
+                                L"FluidCursor", MB_OK | MB_ICONWARNING);
+                }
+            }
             return;
+        }
         case CMD_TOGGLE_CLICK_PULSE:
             {
                 std::lock_guard<std::mutex> lk(configMutex_);
@@ -1051,6 +1086,16 @@ private:
             return 0;
         }
 
+        case WM_APP_UPDATE_RESULT:
+            tray_.updateState = static_cast<UpdateState>(wParam);
+            if (tray_.updateState == UpdateState::Restart) {
+                PostQuitMessage(0); // Verified package ready. Use the normal tray exit path.
+            } else if (lParam) {
+                MessageBoxW(hwnd, wParam == 0 ? fc::i18n::Tr(L"Already up to date.")
+                                               : fc::i18n::Tr(L"Update failed. See update.log."),
+                            L"FluidCursor", MB_OK | (wParam == 0 ? MB_ICONINFORMATION : MB_ICONWARNING));
+            }
+            return 0;
         case WM_APP_OPEN_SETTINGS:
             OpenSettingsWindow();
             return 0;

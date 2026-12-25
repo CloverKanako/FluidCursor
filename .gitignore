@@ -14,3 +14,11 @@ build/
 .vscode/
 *.user
 *.suo
+
+updater/bin/
+updater/obj/
+.backup-*/
+.stage-*/
+tests/updater/bin/
+tests/updater/obj/
+portable/

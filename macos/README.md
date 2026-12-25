@@ -58,6 +58,14 @@
 
 ![flash](docs/flash.png)
 
+## 自动更新
+
+将应用放入可写的目录，例如 ~/Applications。首次正常启动后约 5 秒检查 GitHub 正式版，后续每 24 小时一次，跨重启保留检查时间。菜单栏同一项按进度显示「检查更新」「正在检查更新…」「正在下载更新…」「更新并重启」。手动检查不受时间限制。下载并校验后，点击「更新并重启」会安装并重新打开应用，正常退出则只安装。自动检查失败时可在控制台中搜索 FluidCursor update。
+
+在 ~/Library/Application Support/FluidCursor/ 下创建名为 disable-auto-update 的空文件可关闭自动检查和退出时安装，仍可手动检查并选择重启。更新通过 GitHub API 核对 SHA-256、应用标识和版本，并用 codesign 检查签名完整性。当前上游使用临时签名，发布者身份依赖 GitHub 仓库。安装后，旧应用保留在应用旁的隐藏目录 .FluidCursor-update-* 内。确认新版正常后可清理。
+
+更新时会读取最新保存的配置，保留合法设置与未知字段，按新版模板补齐缺失项，并沿用当前应用的范围校验。官方旧包没有模板时使用内置默认值。仅在内容需要改变时写入并保留 .bak 备份，无法解析时取消更新。调参面板尚未保存的值需先保存。未来版本可在 macos/config-migrations.json 的 renamed 对象和 retired 数组中声明明确的字段改名和废弃规则。如果安装的版本未集成更新器，菜单和自动检查也会随之移除。
+
 ## 配置参数
 
 运行时读取 `~/Library/Application Support/FluidCursor/config.json`（首次启动时按下列出厂默认值自动生成）；仓库里的 [`config.json`](config.json) 是同一份默认配置的示例。改完保存即热加载。

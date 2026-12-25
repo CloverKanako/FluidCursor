@@ -24,10 +24,17 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
       - name: Build FluidCursor (Release x64)
         shell: pwsh
         run: |
           .\build.ps1
+
+      - name: Test portable update and migration
+        run: dotnet run --project tests/updater
 
       - name: Test localization and text layout
         shell: pwsh
@@ -38,6 +45,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist\FluidCursor | Out-Null
           Copy-Item build\FluidCursor.exe dist\FluidCursor\
+          Copy-Item build\FluidCursor.AutoUpdate.* dist\FluidCursor\ -Exclude *.pdb
           Copy-Item config.json dist\FluidCursor\
           Copy-Item locales dist\FluidCursor\ -Recurse
           Copy-Item restore_cursor.ps1 dist\FluidCursor\
@@ -102,6 +110,9 @@ jobs:
           ditto -c -k --sequesterRsrc dist/macos_pkg dist/FluidCursor-macos-universal.zip
           shasum -a 256 dist/FluidCursor-macos-universal.zip | awk '{print "FluidCursor-macos-universal.zip  " $1}' > dist/SHA256SUMS-macos.txt
           cat dist/SHA256SUMS-macos.txt
+
+      - name: Test packaged macOS update and config migration
+        run: ./macos/build/FluidCursor.app/Contents/MacOS/FluidCursor --update-selftest dist/FluidCursor-macos-universal.zip
 
       - name: Upload macOS artifact
         uses: actions/upload-artifact@v4
