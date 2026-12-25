@@ -1200,12 +1200,36 @@ bool CursorGuard::IsFullscreenAppActive(HWND fg) const {
         return false;
     }
 
+    // Maximized desktop apps with custom titlebars (e.g. Electron / Codex / WinUI) often strip
+    // WS_CAPTION while keeping WS_THICKFRAME / WS_MAXIMIZEBOX and using SW_MAXIMIZE.
+    // True exclusive or borderless fullscreen games never use maximized resizable desktop frames.
+    const bool zoomed = (IsZoomed(fg) != FALSE);
+    if (zoomed && ((style & WS_THICKFRAME) != 0 || (style & WS_MAXIMIZEBOX) != 0)) {
+        return false;
+    }
+
     RECT wr{};
-    if (!GetWindowRect(fg, &wr)) return false;
+    if (FAILED(DwmGetWindowAttribute(fg, DWMWA_EXTENDED_FRAME_BOUNDS, &wr, sizeof(wr)))) {
+        if (!GetWindowRect(fg, &wr)) return false;
+    }
     HMONITOR mon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
     MONITORINFO mi{};
     mi.cbSize = sizeof(mi);
     if (!GetMonitorInfoW(mon, &mi)) return false;
+
+    // If a non-auto-hide taskbar exists and this zoomed window stays inside the work area, it is maximized, not fullscreen.
+    const bool hasTaskbarMargin =
+        (mi.rcWork.left != mi.rcMonitor.left) ||
+        (mi.rcWork.top != mi.rcMonitor.top) ||
+        (mi.rcWork.right != mi.rcMonitor.right) ||
+        (mi.rcWork.bottom != mi.rcMonitor.bottom);
+    if (zoomed && hasTaskbarMargin &&
+        wr.left >= mi.rcWork.left - 2 &&
+        wr.top >= mi.rcWork.top - 2 &&
+        wr.right <= mi.rcWork.right + 2 &&
+        wr.bottom <= mi.rcWork.bottom + 2) {
+        return false;
+    }
 
     if (wr.left <= mi.rcMonitor.left + 1 &&
         wr.top <= mi.rcMonitor.top + 1 &&
@@ -1214,7 +1238,13 @@ bool CursorGuard::IsFullscreenAppActive(HWND fg) const {
         if (IsWindowCloaked(fg)) return false;
         std::wstring baseName;
         if (!QueryProcessBaseName(fg, baseName)) return true;
-        return !IsBrowserProcessName(baseName.c_str());
+        if (IsBrowserProcessName(baseName.c_str())) return false;
+        // Desktop organizer hosts (e.g. Coodesker) are desktop layers, never fullscreen games.
+        if (_wcsicmp(baseName.c_str(), L"Coodesker.exe") == 0 ||
+            _wcsicmp(baseName.c_str(), L"Coodesker64.exe") == 0) {
+            return false;
+        }
+        return true;
     }
     return false;
 }
@@ -1257,10 +1287,12 @@ bool CursorGuard::IsStrictlyUnliftableWindow(HWND hitHwnd, HWND rootHwnd, DWORD 
     if (!bandTarget) return false;
 
     // 1. Authoritative kernel Z-Order Band comparison
+    bool bandVerifiedSafe = false;
     if (getWindowBand_) {
         DWORD targetBand = 0;
-        if (getWindowBand_(bandTarget, &targetBand) && IsBandAboveSelf(targetBand, selfBand)) {
-            return true;
+        if (getWindowBand_(bandTarget, &targetBand)) {
+            if (IsBandAboveSelf(targetBand, selfBand)) return true;
+            bandVerifiedSafe = true;
         }
         if (hitHwnd && hitHwnd != bandTarget) {
             DWORD hitBand = 0;
@@ -1276,19 +1308,23 @@ bool CursorGuard::IsStrictlyUnliftableWindow(HWND hitHwnd, HWND rootHwnd, DWORD 
         return false;
     }
 
+    // Check topmost style BEFORE OpenProcess: a non-topmost elevated window (e.g. Coodesker
+    // desktop fences or elevated desktop tools) sits strictly below our WS_EX_TOPMOST overlay!
+    LONG_PTR exStyle = GetWindowLongPtrW(bandTarget, GWL_EXSTYLE);
+    bool targetIsTopmost = (exStyle & WS_EX_TOPMOST) != 0;
+
     HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (!hProc) {
-        // Access denied indicates a protected / elevated / PPL system process
+        if (!targetIsTopmost) return false;
+        // When UIAccess is active and GetWindowBand already verified targetBand <= ZBID_UIACCESS
+        // (e.g. Win11 SearchHost / AppContainer / WeChat IME), let the live GW_HWNDPREV lift decide.
+        if (selfUIAccess_ && bandVerifiedSafe) return false;
         return (GetLastError() == ERROR_ACCESS_DENIED);
     }
 
     bool unliftable = false;
     auto priv = QueryTokenPrivileges(hProc);
 
-    // Check if the window is actually topmost before treating an elevated app as unliftable
-    // (a normal non-topmost elevated window sits BELOW our WS_EX_TOPMOST overlay cleanly!).
-    LONG_PTR exStyle = GetWindowLongPtrW(bandTarget, GWL_EXSTYLE);
-    bool targetIsTopmost = (exStyle & WS_EX_TOPMOST) != 0;
     if (targetIsTopmost &&
         ((!selfElevated_ && !selfUIAccess_ && priv.elevated) ||
          (!selfUIAccess_ && priv.uiAccess) ||
@@ -1424,24 +1460,23 @@ bool CursorGuard::IsPointOccludedAboveOverlays(
         }
 
         if (!IsStrictlyUnliftableWindow(w, w, selfOverlayBand_)) {
-            // Same-band topmost popup (e.g. clicked Taskbar, Tray Overflow, #32768 context menu,
-            // Win11 Settings popup): lift our overlay smoothly above it!
+            // Same-band topmost popup (clicked Taskbar, TaskListThumbnailWnd, SearchHost,
+            // WeChat IME, Tray Overflow, context menus): lift our overlay synchronously above it!
             if (w != lastLiftAttemptHwnd_) {
                 lastLiftAttemptHwnd_ = w;
                 liftAttemptsForHwnd_ = 0;
                 lastLiftAttemptMs_ = 0;
             }
-            if (liftAttemptsForHwnd_ == 0 || (nowMs - lastLiftAttemptMs_ >= 280)) {
+            if (liftAttemptsForHwnd_ == 0 || (nowMs - lastLiftAttemptMs_ >= 90)) {
                 ++liftAttemptsForHwnd_;
                 lastLiftAttemptMs_ = nowMs;
                 outRequestTopmost = true;
                 lastZOrderPollMs_ = 0;
-                // Grace window while async SWP_ASYNCWINDOWPOS completes so same-band lifts don't flash native cursor
-                if (!thumbnail && liftAttemptsForHwnd_ <= 2) {
+                if (liftAttemptsForHwnd_ <= 3) {
                     return false;
                 }
             }
-            if (!thumbnail && liftAttemptsForHwnd_ <= 2 && (nowMs - lastLiftAttemptMs_ < 90)) {
+            if (liftAttemptsForHwnd_ <= 3 && (nowMs - lastLiftAttemptMs_ < 90)) {
                 return false;
             }
         } else {

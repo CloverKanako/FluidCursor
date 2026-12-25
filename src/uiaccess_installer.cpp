@@ -157,18 +157,26 @@ void StopRunningFluidCursorInstances(DWORD skipPid) {
 }
 
 bool LaunchNonElevatedFromElevated(const std::wstring& exePath, const std::wstring& args) {
-    // Starting via explorer.exe launches the signed Program Files binary under the user's
-    // interactive desktop token so Windows automatically grants genuine TokenUIAccess = 1!
-    std::wstring cmd = L"\"";
-    cmd += exePath;
-    cmd += L"\"";
-    if (!args.empty()) {
-        cmd += L" ";
-        cmd += args;
+    // Drop a one-shot temp flag when requesting Settings on first launch, then invoke explorer.exe
+    // so the interactive non-elevated Windows Shell launches the signed Program Files binary through
+    // Appinfo and Windows genuinely grants TokenUIAccess = 1!
+    if (args.find(L"--settings") != std::wstring::npos) {
+        wchar_t tempDir[MAX_PATH]{};
+        if (GetTempPathW(MAX_PATH, tempDir) > 0) {
+            std::wstring flagPath = std::wstring(tempDir) + L"FluidCursor_open_settings.flag";
+            HANDLE hf = CreateFileW(flagPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (hf != INVALID_HANDLE_VALUE) CloseHandle(hf);
+        }
     }
-    HINSTANCE res = ShellExecuteW(nullptr, L"open", exePath.c_str(), args.empty() ? nullptr : args.c_str(),
+    std::wstring quoted = L"\"" + exePath + L"\"";
+    HINSTANCE res = ShellExecuteW(nullptr, L"open", L"explorer.exe", quoted.c_str(),
                                   DirOfPath(exePath).c_str(), SW_SHOWNORMAL);
-    return reinterpret_cast<INT_PTR>(res) > 32;
+    if (reinterpret_cast<INT_PTR>(res) > 32) {
+        return true;
+    }
+    HINSTANCE fb = ShellExecuteW(nullptr, L"open", exePath.c_str(), args.empty() ? nullptr : args.c_str(),
+                                 DirOfPath(exePath).c_str(), SW_SHOWNORMAL);
+    return reinterpret_cast<INT_PTR>(fb) > 32;
 }
 
 } // namespace

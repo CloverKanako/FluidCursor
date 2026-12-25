@@ -57,6 +57,20 @@ bool ParseHexRGB(const std::string& raw, float& r, float& g, float& b) {
     return false;
 }
 
+std::string EscapeJsonString(const std::string& raw) {
+    std::string out;
+    out.reserve(raw.size() + 8);
+    for (char c : raw) {
+        if (c == '\\') out += "\\\\";
+        else if (c == '"') out += "\\\"";
+        else if (c == '\n') out += "\\n";
+        else if (c == '\r') out += "\\r";
+        else if (c == '\t') out += "\\t";
+        else out.push_back(c);
+    }
+    return out;
+}
+
 bool ExtractJsonString(const std::string& json, const std::string& key, std::string& out) {
     std::string pat = "\"" + key + "\"";
     size_t pos = json.find(pat);
@@ -65,10 +79,25 @@ bool ExtractJsonString(const std::string& json, const std::string& key, std::str
     if (pos == std::string::npos) return false;
     size_t q1 = json.find('"', pos + 1);
     if (q1 == std::string::npos) return false;
-    size_t q2 = json.find('"', q1 + 1);
-    if (q2 == std::string::npos) return false;
-    out = json.substr(q1 + 1, q2 - q1 - 1);
-    return true;
+    std::string decoded;
+    for (size_t i = q1 + 1; i < json.size(); ++i) {
+        char c = json[i];
+        if (c == '"') {
+            out = std::move(decoded);
+            return true;
+        }
+        if (c == '\\' && i + 1 < json.size()) {
+            char n = json[++i];
+            if (n == '\\' || n == '"' || n == '/') decoded.push_back(n);
+            else if (n == 'n') decoded.push_back('\n');
+            else if (n == 'r') decoded.push_back('\r');
+            else if (n == 't') decoded.push_back('\t');
+            else decoded.push_back(n);
+        } else {
+            decoded.push_back(c);
+        }
+    }
+    return false;
 }
 
 bool ExtractJsonFloat(const std::string& json, const std::string& key, float& out) {
@@ -209,6 +238,9 @@ const wchar_t* CursorStyleDisplayName(CursorStyle style) {
     case CursorStyle::Osu:        return fc::i18n::Tr(L"osu! Ring");
     case CursorStyle::Dot:        return fc::i18n::Tr(L"Minimal Dot");
     case CursorStyle::PaperPlane: return fc::i18n::Tr(L"Paper Plane");
+    case CursorStyle::Lightning:  return fc::i18n::Tr(L"Lightning Bolt");
+    case CursorStyle::Native:     return fc::i18n::Tr(L"Native Cursor");
+    case CursorStyle::CustomSkin: return fc::i18n::Tr(L"Custom Skin");
     }
     return fc::i18n::Tr(L"Skydive Rounded");
 }
@@ -220,6 +252,9 @@ std::string CursorStyleKeyName(CursorStyle style) {
     case CursorStyle::Osu:        return "osu";
     case CursorStyle::Dot:        return "dot";
     case CursorStyle::PaperPlane: return "paperplane";
+    case CursorStyle::Lightning:  return "lightning";
+    case CursorStyle::Native:     return "native";
+    case CursorStyle::CustomSkin: return "customskin";
     }
     return "skydive";
 }
@@ -230,6 +265,9 @@ CursorStyle ParseCursorStyleKey(const std::string& key) {
     if (k == "osu") return CursorStyle::Osu;
     if (k == "dot") return CursorStyle::Dot;
     if (k == "paperplane" || k == "paper_plane" || k == "plane") return CursorStyle::PaperPlane;
+    if (k == "lightning" || k == "bolt" || k == "flash") return CursorStyle::Lightning;
+    if (k == "native" || k == "system") return CursorStyle::Native;
+    if (k == "customskin" || k == "custom_skin" || k == "skin") return CursorStyle::CustomSkin;
     return CursorStyle::Skydive;
 }
 
@@ -550,6 +588,7 @@ AppConfig MakePresetTemplate(ThemePreset p) {
         t.morphInMs        = 75.0f;
         t.morphOutMs       = 135.0f;
         t.maxTrailNodes    = 48;
+        t.realInvertCursor = true;
         t.customColorHex   = "#2E3545";
         t.customAccentHex  = "#FFFFFF";
         t.customTrailHex   = "#EBF2FF";
@@ -566,6 +605,10 @@ bool MatchesPresetTemplate(const AppConfig& cfg, ThemePreset p) {
     return cfg.cursorStyle == ref.cursorStyle &&
            cfg.trailStyle == ref.trailStyle &&
            cfg.morphAnimation == ref.morphAnimation &&
+           cfg.enableTrail == ref.enableTrail &&
+           cfg.enableMorph == ref.enableMorph &&
+           cfg.realInvertCursor == ref.realInvertCursor &&
+           cfg.breathingEffect == ref.breathingEffect &&
            cfg.speedColors == ref.speedColors &&
            cfg.slashEffect == ref.slashEffect &&
            cfg.sparkParticles == ref.sparkParticles &&
@@ -596,6 +639,10 @@ void AppConfig::ApplyPreset(ThemePreset p) {
     cursorStyle       = ref.cursorStyle;
     trailStyle        = ref.trailStyle;
     morphAnimation    = ref.morphAnimation;
+    enableTrail       = ref.enableTrail;
+    enableMorph       = ref.enableMorph;
+    realInvertCursor  = ref.realInvertCursor;
+    breathingEffect   = ref.breathingEffect;
     speedColors       = ref.speedColors;
     slashEffect       = ref.slashEffect;
     sparkParticles    = ref.sparkParticles;
@@ -695,6 +742,12 @@ bool ConfigManager::Load() {
     ExtractJsonBool(content, "slashEffect", config_.slashEffect);
     ExtractJsonFloat(content, "morphInMs", config_.morphInMs);
     ExtractJsonFloat(content, "morphOutMs", config_.morphOutMs);
+    ExtractJsonBool(content, "enableTrail", config_.enableTrail);
+    ExtractJsonBool(content, "enableMorph", config_.enableMorph);
+    if (!ExtractJsonBool(content, "realInvertCursor", config_.realInvertCursor)) {
+        config_.realInvertCursor = (config_.preset == ThemePreset::Invert);
+    }
+    ExtractJsonBool(content, "breathingEffect", config_.breathingEffect);
     ExtractJsonBool(content, "pauseInFullscreen", config_.pauseInFullscreen);
     ExtractJsonBool(content, "clickPulse", config_.clickPulse);
     ExtractJsonBool(content, "physicsMotionBlur", config_.physicsMotionBlur);
@@ -715,6 +768,7 @@ bool ConfigManager::Load() {
     ExtractJsonInt(content, "maxTrailNodes", config_.maxTrailNodes);
     ExtractJsonStringArray(content, "disabledProcesses", config_.disabledProcesses);
 
+    ExtractJsonString(content, "customSkinPath", config_.customSkinPath);
     const bool hasCustomColor = ExtractJsonString(content, "customColor", config_.customColorHex);
     const bool hasCustomAccent = ExtractJsonString(content, "customAccent", config_.customAccentHex);
     const bool hasCustomTrail = ExtractJsonString(content, "customTrailColor", config_.customTrailHex);
@@ -829,6 +883,10 @@ bool ConfigManager::Save() const {
     ofs << "  \"slashEffect\": " << (config_.slashEffect ? "true" : "false") << ",\n";
     ofs << "  \"morphInMs\": " << config_.morphInMs << ",\n";
     ofs << "  \"morphOutMs\": " << config_.morphOutMs << ",\n";
+    ofs << "  \"enableTrail\": " << (config_.enableTrail ? "true" : "false") << ",\n";
+    ofs << "  \"enableMorph\": " << (config_.enableMorph ? "true" : "false") << ",\n";
+    ofs << "  \"realInvertCursor\": " << (config_.realInvertCursor ? "true" : "false") << ",\n";
+    ofs << "  \"breathingEffect\": " << (config_.breathingEffect ? "true" : "false") << ",\n";
     ofs << "  \"pauseInFullscreen\": " << (config_.pauseInFullscreen ? "true" : "false") << ",\n";
     ofs << "  \"clickPulse\": " << (config_.clickPulse ? "true" : "false") << ",\n";
     ofs << "  \"physicsMotionBlur\": " << (config_.physicsMotionBlur ? "true" : "false") << ",\n";
@@ -853,9 +911,10 @@ bool ConfigManager::Save() const {
         ofs << "\"" << config_.disabledProcesses[i] << "\"";
     }
     ofs << "],\n";
-    ofs << "  \"customColor\": \"" << config_.customColorHex << "\",\n";
-    ofs << "  \"customAccent\": \"" << config_.customAccentHex << "\",\n";
-    ofs << "  \"customTrailColor\": \"" << config_.customTrailHex << "\"\n";
+    ofs << "  \"customColor\": \"" << EscapeJsonString(config_.customColorHex) << "\",\n";
+    ofs << "  \"customAccent\": \"" << EscapeJsonString(config_.customAccentHex) << "\",\n";
+    ofs << "  \"customTrailColor\": \"" << EscapeJsonString(config_.customTrailHex) << "\",\n";
+    ofs << "  \"customSkinPath\": \"" << EscapeJsonString(config_.customSkinPath) << "\"\n";
     ofs << "}\n";
     return true;
 }

@@ -166,6 +166,7 @@ ShapeNormBounds ComputeNormalizedShapeBounds(CursorShape shape, CursorStyle styl
         case CursorStyle::Osu:        return { -0.50f, 0.50f, -0.50f, 0.50f };
         case CursorStyle::Dot:        return { -0.30f, 0.30f, -0.30f, 0.30f };
         case CursorStyle::PaperPlane: return { -0.08f, 0.86f, -0.08f, 1.12f };
+        case CursorStyle::Lightning:  return { -0.08f, 0.78f, -0.08f, 1.12f };
         default:                      return { -0.08f, 0.80f, -0.08f, 1.08f };
         }
     };
@@ -277,6 +278,101 @@ HCURSOR CreateStraightAlphaHardwareCursor(int dim, int hotX, int hotY, const uin
     DeleteObject(hMask);
     DeleteObject(hColor);
     return hCur;
+}
+
+// Genuine Windows 1-bit monochrome hardware XOR cursor (AND=1, XOR=1 inside cursor body).
+// Windows DWM evaluates XOR in hardware against every pixel behind the cursor, producing true
+// real-time background inversion while keeping a crisp 1px dark contrast border for mid-gray surfaces.
+HCURSOR CreateRealInvertMonochromeCursor(int dim, int hotX, int hotY, const uint8_t* premulBgra) {
+    if (dim <= 0 || (dim % 8) != 0 || !premulBgra) return nullptr;
+    const size_t totalPx = static_cast<size_t>(dim) * static_cast<size_t>(dim);
+    std::vector<uint8_t> interior(totalPx, 0u);
+    std::vector<uint8_t> outline(totalPx, 0u);
+
+    for (size_t p = 0; p < totalPx; ++p) {
+        const uint8_t a = premulBgra[p * 4 + 3];
+        if (a >= 135) {
+            interior[p] = 1u;
+        } else if (a >= 48) {
+            outline[p] = 1u;
+        }
+    }
+
+    // Guarantee a continuous 1px dark contrast rim around the XOR interior so the silhouette
+    // stays cleanly readable even against exact 50% mid-gray (#808080) backgrounds.
+    for (int y = 0; y < dim; ++y) {
+        for (int x = 0; x < dim; ++x) {
+            const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(dim) + static_cast<size_t>(x);
+            if (interior[idx] || outline[idx]) continue;
+            const bool touchesInterior =
+                (x > 0 && interior[idx - 1]) ||
+                (x + 1 < dim && interior[idx + 1]) ||
+                (y > 0 && interior[idx - static_cast<size_t>(dim)]) ||
+                (y + 1 < dim && interior[idx + static_cast<size_t>(dim)]);
+            if (touchesInterior) {
+                outline[idx] = 1u;
+            }
+        }
+    }
+
+    const size_t rowBytes = static_cast<size_t>(dim / 8);
+    // Default transparent: AND = 1, XOR = 0
+    std::vector<uint8_t> andPlane(rowBytes * static_cast<size_t>(dim), 0xFFu);
+    std::vector<uint8_t> xorPlane(rowBytes * static_cast<size_t>(dim), 0x00u);
+
+    for (int y = 0; y < dim; ++y) {
+        for (int x = 0; x < dim; ++x) {
+            const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(dim) + static_cast<size_t>(x);
+            const size_t byteIdx = static_cast<size_t>(y) * rowBytes + static_cast<size_t>(x >> 3);
+            const uint8_t bit = static_cast<uint8_t>(0x80u >> (x & 7));
+            if (interior[idx]) {
+                // Invert background pixel: AND = 1, XOR = 1
+                andPlane[byteIdx] |= bit;
+                xorPlane[byteIdx] |= bit;
+            } else if (outline[idx]) {
+                // Solid black contrast rim: AND = 0, XOR = 0
+                andPlane[byteIdx] &= static_cast<uint8_t>(~bit);
+                xorPlane[byteIdx] &= static_cast<uint8_t>(~bit);
+            }
+        }
+    }
+
+    using SetThreadCursorCreationScalingFn = UINT(WINAPI*)(UINT);
+    static const SetThreadCursorCreationScalingFn setCursorScaling = []() -> SetThreadCursorCreationScalingFn {
+        HMODULE hUser32 = GetModuleHandleW(L"user32.dll");
+        return hUser32
+            ? reinterpret_cast<SetThreadCursorCreationScalingFn>(GetProcAddress(hUser32, "SetThreadCursorCreationScaling"))
+            : nullptr;
+    }();
+    UINT prevScaling = 0;
+    if (setCursorScaling) {
+        prevScaling = setCursorScaling(1u /* CURSOR_CREATION_SCALING_NONE */);
+    }
+    HCURSOR hCur = CreateCursor(
+        GetModuleHandleW(nullptr),
+        std::clamp(hotX, 0, dim - 1),
+        std::clamp(hotY, 0, dim - 1),
+        dim, dim,
+        andPlane.data(),
+        xorPlane.data());
+    if (setCursorScaling && prevScaling != 0) {
+        setCursorScaling(prevScaling);
+    }
+    return hCur;
+}
+
+std::wstring Utf8ToWideLocal(const std::string& utf8) {
+    if (utf8.empty()) return {};
+    int len = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, nullptr, 0);
+    if (len <= 1) return {};
+    std::wstring out(static_cast<size_t>(len - 1), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, out.data(), len);
+    return out;
+}
+
+inline float SmoothStepLocal(float e0, float e1, float x) noexcept {
+    float t = std::clamp((x - e0) / (e1 - e0), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
 }
 
 inline int AlignUp64(int v) noexcept {
@@ -505,10 +601,12 @@ void D3DRenderer::SetCaptureExclusion(bool excludeFromCapture) {
 void D3DRenderer::RefreshOverlayTopmost() {
     for (HWND hwnd : overlayHwnds_) {
         if (hwnd && IsWindow(hwnd)) {
+            // Overlay HWNDs belong to the calling render thread, so synchronous SetWindowPos
+            // completes immediately without cross-thread deadlock or async Z-order race!
             SetWindowPos(
                 hwnd, HWND_TOPMOST,
                 0, 0, 0, 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
         }
     }
 }
@@ -950,6 +1048,27 @@ bool D3DRenderer::RenderFrame(
         return true;
     }
 
+    // Load user-supplied custom skin (.cur / .ani / .png) lazily when CustomSkin style is active
+    const SkinFrame* activeSkinFrame = nullptr;
+    float skinOpacity = 0.0f;
+    bool customSkinActive = false;
+    if (showArrow && cfg.cursorStyle == CursorStyle::CustomSkin && !cfg.customSkinPath.empty()) {
+        std::wstring wSkinPath = Utf8ToWideLocal(cfg.customSkinPath);
+        if (!wSkinPath.empty() && customSkin_.LoadFromPath(wSkinPath)) {
+            activeSkinFrame = customSkin_.SampleFrame(static_cast<CursorShape>(snap.currShape), snap.timeSec);
+            if (activeSkinFrame) {
+                customSkinActive = true;
+                const float textFactor =
+                    (snap.currShape == static_cast<int>(CursorShape::IBeam) ||
+                     snap.currShape == static_cast<int>(CursorShape::VertText)) ? 1.0f : 0.0f;
+                const float cursorPresence = 1.0f - SmoothStepLocal(0.08f, 0.85f + 0.14f * textFactor, std::clamp(snap.morph, 0.0f, 1.0f));
+                skinOpacity = cursorPresence * std::clamp(snap.masterOpacity, 0.0f, 1.0f);
+            }
+        }
+    }
+    const bool rasterShowArrow = showArrow && !customSkinActive;
+    const float skinTargetPx = cfg.arrowSize * snap.dpiScale * snap.clickScale * 1.45f;
+
     // Active-period eager shrink: if DIB grew > 512x512 during a huge sweep and recent frames for >=0.8s
     // all fit inside a single 256x256 tile, shrink immediately back to 256 KB without waiting for 5s full idle!
     int maxTileW = 0;
@@ -996,6 +1115,8 @@ bool D3DRenderer::RenderFrame(
 
         const bool staticEligible =
             showArrow &&
+            !customSkinActive &&
+            !cfg.breathingEffect &&
             snap.morph == 0.0f &&
             snap.trail.empty() &&
             snap.sparks.empty() &&
@@ -1041,8 +1162,11 @@ bool D3DRenderer::RenderFrame(
 
         // A resting bitmap is reused by subsequent moves. Avoid waking a GPU
         // for that one-off draw unless the user selected GPU-only rendering.
-        rasterizer_.RenderToBuffer(target, snap, cfg, showArrow,
+        rasterizer_.RenderToBuffer(target, snap, cfg, rasterShowArrow,
                                    staticEligible && cfg.cpuRendering ? nullptr : &gpu_);
+        if (customSkinActive && activeSkinFrame && skinOpacity > 0.002f) {
+            CustomSkinManager::CompositeFrame(target, *activeSkinFrame, snap.headX, snap.headY, skinTargetPx, skinOpacity);
+        }
 
         POINT ptDst{ x0, y0 };
         POINT ptSrc{ 0, 0 };
@@ -1129,7 +1253,10 @@ bool D3DRenderer::RenderFrame(
         target.originY = static_cast<float>(y0);
         target.clearBeforeDraw = true;
 
-        rasterizer_.RenderToBuffer(target, snap, cfg, showArrow, &gpu_);
+        rasterizer_.RenderToBuffer(target, snap, cfg, rasterShowArrow, &gpu_);
+        if (customSkinActive && activeSkinFrame && skinOpacity > 0.002f) {
+            CustomSkinManager::CompositeFrame(target, *activeSkinFrame, snap.headX, snap.headY, skinTargetPx, skinOpacity);
+        }
 
         POINT ptDst{ x0, y0 };
         SIZE sz{ w, h };
@@ -1318,7 +1445,16 @@ bool D3DRenderer::BuildCustomHardwareCursors(
             }
         }
 
-        HCURSOR hCur = CreateStraightAlphaHardwareCursor(dim, hotX, hotY, straightBuf.data());
+        HCURSOR hCur = nullptr;
+        const bool useRealInvert =
+            cfg.realInvertCursor &&
+            cfg.cursorStyle != CursorStyle::Native &&
+            cfg.cursorStyle != CursorStyle::CustomSkin;
+        if (useRealInvert) {
+            hCur = CreateRealInvertMonochromeCursor(dim, hotX, hotY, premulBuf.data());
+        } else {
+            hCur = CreateStraightAlphaHardwareCursor(dim, hotX, hotY, straightBuf.data());
+        }
         if (!hCur) {
             cleanupTemp();
             return false;
@@ -1392,7 +1528,7 @@ bool D3DRenderer::RenderVerificationSheet(const std::wstring& outPngPath, const 
         { ThemePreset::Skydive,  CursorStyle::Classic,    TrailStyle::Neon,  16,  20,  28,  "#DCE4F0", "#7EC8FF" },
         { ThemePreset::Custom,   CursorStyle::Osu,        TrailStyle::Beads, 18,  15,  26,  "#FFE8F5", "#FF66B2" },
         { ThemePreset::Obsidian, CursorStyle::Dot,        TrailStyle::Comet, 246, 248, 251, "#DCE4F0", "#7EC8FF" },
-        { ThemePreset::Skydive,  CursorStyle::Skydive,    TrailStyle::Fluid, 14,  15,  24,  "#DCE4F0", "#7EC8FF" },
+        { ThemePreset::Skydive,  CursorStyle::Lightning,  TrailStyle::Fluid, 14,  15,  24,  "#DCE4F0", "#7EC8FF" },
         { ThemePreset::Invert,   CursorStyle::PaperPlane, TrailStyle::Comet, 24,  28,  36,  "#DCE4F0", "#7EC8FF" }
     };
 

@@ -15,7 +15,7 @@ call "$vcvars" >nul 2>&1
 if errorlevel 1 exit /b 1
 cl.exe /nologo /std:c++23preview /EHsc /utf-8 /O2 /MT /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN /Fobuild\tests\localization_test.obj /Febuild\tests\localization_test.exe tests\localization.cpp build\locales.res
 if errorlevel 1 exit /b 1
-cl.exe /nologo /std:c++23preview /EHsc /utf-8 /O2 /MT /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN /Fobuild\tests\ /Febuild\tests\localization_layout_test.exe tests\localization_layout.cpp src\settings_ui.cpp src\config.cpp src\sdf_rasterizer.cpp src\gpu_tiles.cpp build\locales.res user32.lib gdi32.lib shell32.lib ole32.lib advapi32.lib dwmapi.lib comctl32.lib comdlg32.lib gdiplus.lib shcore.lib d3d11.lib dxgi.lib
+cl.exe /nologo /std:c++23preview /EHsc /utf-8 /O2 /MT /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN /Fobuild\tests\ /Febuild\tests\localization_layout_test.exe tests\localization_layout.cpp src\settings_ui.cpp src\config.cpp src\custom_skin.cpp src\sdf_rasterizer.cpp src\gpu_tiles.cpp build\locales.res user32.lib gdi32.lib shell32.lib ole32.lib advapi32.lib dwmapi.lib comctl32.lib comdlg32.lib gdiplus.lib shcore.lib d3d11.lib dxgi.lib windowscodecs.lib
 if errorlevel 1 exit /b 1
 build\tests\localization_test.exe --embedded-only
 if errorlevel 1 exit /b 1

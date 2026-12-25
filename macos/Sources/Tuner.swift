@@ -48,12 +48,13 @@ final class TunerWindowController: NSObject, NSWindowDelegate {
 
     func show(core: FluidCore) {
         self.core = core
+        draft = core.config
         if let w = window {
+            syncControls(from: draft)
             w.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
         }
-        draft = core.config
 
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 660),
                          styleMask: [.titled, .closable],
@@ -129,37 +130,51 @@ final class TunerWindowController: NSObject, NSWindowDelegate {
         return String(format: "%." + String(row.decimals) + "f", value)
     }
 
+    private func syncControls(from cfg: AppConfig) {
+        popup?.selectItem(at: ThemePreset.allCases.firstIndex(of: cfg.preset) ?? 0)
+        for row in rows {
+            let v = Double(row.get(cfg))
+            sliders[row.key]?.doubleValue = v
+            valueLabels[row.key]?.stringValue = format(row, v)
+        }
+    }
+
     @objc private func themeChanged(_ sender: NSPopUpButton) {
         let all = ThemePreset.allCases
         let idx = sender.indexOfSelectedItem
-        guard idx >= 0 && idx < all.count else { return }
-        draft.preset = all[idx]
-        core?.applyLive(draft)
+        guard idx >= 0 && idx < all.count, let core = core else { return }
+        var merged = core.config
+        merged.preset = all[idx]
+        draft = merged
+        core.applyLive(merged)
     }
 
     @objc private func sliderChanged(_ sender: NSSlider) {
         guard let key = sender.identifier?.rawValue,
-              let row = rows.first(where: { $0.key == key }) else { return }
+              let row = rows.first(where: { $0.key == key }),
+              let core = core else { return }
         let v = sender.doubleValue
-        row.set(&draft, v)
+        var merged = core.config
+        row.set(&merged, v)
+        draft = merged
         valueLabels[key]?.stringValue = format(row, v)
-        core?.applyLive(draft)
+        core.applyLive(merged)
     }
 
     @objc private func saveTapped() {
-        core?.saveConfig(draft)
+        guard let core = core else { return }
+        draft = core.config
+        core.saveConfig(draft)
     }
 
     @objc private func resetTapped() {
-        draft = AppConfig()
-        draft.clampAll()
-        core?.applyLive(draft)
-        popup?.selectItem(at: ThemePreset.allCases.firstIndex(of: draft.preset) ?? 0)
-        for row in rows {
-            let v = Double(row.get(draft))
-            sliders[row.key]?.doubleValue = v
-            valueLabels[row.key]?.stringValue = format(row, v)
-        }
+        guard let core = core else { return }
+        var fresh = AppConfig()
+        fresh.hideSystemArrow = core.config.hideSystemArrow
+        fresh.clampAll()
+        draft = fresh
+        core.applyLive(fresh)
+        syncControls(from: fresh)
     }
 
     func windowWillClose(_ notification: Notification) {

@@ -48,7 +48,11 @@ enum ToggleId : int {
     TGL_EXCLUDE_CAP   = 10,
     TGL_HOTKEYS       = 11,
     TGL_AUTOSTART     = 12,
-    TGL_HIDE_TRAY     = 13
+    TGL_HIDE_TRAY     = 13,
+    TGL_ENABLE_TRAIL  = 14,
+    TGL_ENABLE_MORPH  = 15,
+    TGL_REAL_INVERT   = 16,
+    TGL_BREATHING     = 17
 };
 
 enum ActionId : int {
@@ -233,6 +237,85 @@ std::wstring Utf8ToWide(const std::string& s) {
     std::wstring out(static_cast<size_t>(len - 1), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, out.data(), len);
     return out;
+}
+
+std::string WideToUtf8(const std::wstring& w) {
+    if (w.empty()) return {};
+    int len = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    if (len <= 1) return {};
+    std::string out(static_cast<size_t>(len - 1), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, out.data(), len, nullptr, nullptr);
+    return out;
+}
+
+void DrawNativeCursorGlyph(Gdiplus::Graphics& g, float cx, float cy, float sz) {
+    // Crisp classic Windows system arrow silhouette (white fill + dark charcoal outline)
+    const float s = sz * 0.44f;
+    const float ox = cx - s * 0.42f;
+    const float oy = cy - s * 0.88f;
+    Gdiplus::PointF pts[7] = {
+        { ox,             oy },
+        { ox,             oy + s * 1.56f },
+        { ox + s * 0.38f, oy + s * 1.22f },
+        { ox + s * 0.68f, oy + s * 1.82f },
+        { ox + s * 0.94f, oy + s * 1.69f },
+        { ox + s * 0.64f, oy + s * 1.09f },
+        { ox + s * 1.12f, oy + s * 1.09f }
+    };
+    Gdiplus::SolidBrush fillBr(Gdiplus::Color(255, 250, 252, 255));
+    Gdiplus::Pen rimPen(Gdiplus::Color(255, 22, 28, 38), std::max(1.4f, sz * 0.048f));
+    rimPen.SetLineJoin(Gdiplus::LineJoinMiter);
+    g.FillPolygon(&fillBr, pts, 7);
+    g.DrawPolygon(&rimPen, pts, 7);
+}
+
+void DrawImportSkinGlyph(Gdiplus::Graphics& g, float cx, float cy, float sz, Gdiplus::Color accent, Gdiplus::Color fg) {
+    // Crisp folder + plus badge indicating custom .cur/.ani/.png skin import
+    const float w = sz * 0.54f;
+    const float h = sz * 0.40f;
+    const float x = cx - w * 0.5f;
+    const float y = cy - h * 0.42f;
+    Gdiplus::Pen p(fg, std::max(1.4f, sz * 0.052f));
+    p.SetLineJoin(Gdiplus::LineJoinRound);
+    Gdiplus::GraphicsPath fp;
+    fp.AddLine(x, y + h * 0.16f, x, y - h * 0.12f);
+    fp.AddLine(x, y - h * 0.12f, x + w * 0.38f, y - h * 0.12f);
+    fp.AddLine(x + w * 0.38f, y - h * 0.12f, x + w * 0.50f, y + h * 0.08f);
+    fp.AddLine(x + w * 0.50f, y + h * 0.08f, x + w, y + h * 0.08f);
+    fp.AddLine(x + w, y + h * 0.08f, x + w, y + h);
+    fp.AddLine(x + w, y + h, x, y + h);
+    fp.CloseFigure();
+    g.DrawPath(&p, &fp);
+
+    // Subtle '+' accent inside
+    Gdiplus::Pen plusP(accent, std::max(1.6f, sz * 0.058f));
+    plusP.SetStartCap(Gdiplus::LineCapRound);
+    plusP.SetEndCap(Gdiplus::LineCapRound);
+    const float pr = sz * 0.11f;
+    const float py = cy + sz * 0.04f;
+    g.DrawLine(&plusP, cx - pr, py, cx + pr, py);
+    g.DrawLine(&plusP, cx, py - pr, cx, py + pr);
+}
+
+std::string VkToKeyName(WPARAM vk) {
+    if (vk >= 'A' && vk <= 'Z') return std::string(1, static_cast<char>(vk));
+    if (vk >= '0' && vk <= '9') return std::string(1, static_cast<char>(vk));
+    if (vk >= VK_F1 && vk <= VK_F12) return "F" + std::to_string(static_cast<int>(vk - VK_F1 + 1));
+    switch (vk) {
+    case VK_SPACE:  return "Space";
+    case VK_INSERT: return "Insert";
+    case VK_DELETE: return "Delete";
+    case VK_HOME:   return "Home";
+    case VK_END:    return "End";
+    case VK_PRIOR:  return "PageUp";
+    case VK_NEXT:   return "PageDown";
+    case VK_UP:     return "Up";
+    case VK_DOWN:   return "Down";
+    case VK_LEFT:   return "Left";
+    case VK_RIGHT:  return "Right";
+    case VK_OEM_3:  return "`";
+    default:        return {};
+    }
 }
 
 float GetSliderValue(const AppConfig& cfg, int sliderId) {
@@ -521,6 +604,7 @@ SettingsUI::SettingsUI() {
 SettingsUI::~SettingsUI() {
     Close();
     for (auto& b : cursorPreviews_) b.reset();
+    customSkinPreview_.reset();
     for (auto& b : trailPreviews_) b.reset();
     if (gdiplusToken_) {
         Gdiplus::GdiplusShutdown(gdiplusToken_);
@@ -583,13 +667,20 @@ void SettingsUI::ShowOrFocus(
     INITCOMMONCONTROLSEX icc{ sizeof(icc), ICC_WIN95_CLASSES };
     InitCommonControlsEx(&icc);
 
+    HICON bigIcon = static_cast<HICON>(LoadImageW(
+        hInstance_, MAKEINTRESOURCEW(101), IMAGE_ICON,
+        GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR));
+    HICON smIcon = static_cast<HICON>(LoadImageW(
+        hInstance_, MAKEINTRESOURCEW(101), IMAGE_ICON,
+        GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
+
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
     wc.style = CS_HREDRAW | CS_VREDRAW;
     wc.lpfnWndProc = StaticWndProc;
     wc.hInstance = hInstance_;
-    wc.hIcon = windowIcon ? windowIcon : LoadIconW(nullptr, IDI_APPLICATION);
-    wc.hIconSm = wc.hIcon;
+    wc.hIcon = bigIcon ? bigIcon : (windowIcon ? windowIcon : LoadIconW(nullptr, IDI_APPLICATION));
+    wc.hIconSm = smIcon ? smIcon : wc.hIcon;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.hbrBackground = nullptr;
     wc.lpszClassName = kSettingsClassName;
@@ -713,14 +804,15 @@ void SettingsUI::SetTooltipText(const std::wstring& text, const RECT& area) {
 
 void SettingsUI::EnsurePreviewBitmaps() {
     const float dpiScale = static_cast<float>(dpi_) / 96.0f;
-    char keyBuf[256]{};
+    char keyBuf[512]{};
     std::snprintf(
         keyBuf, sizeof(keyBuf),
-        "%d|%s|%s|%s|%.2f|%.2f|%u",
+        "%d|%s|%s|%s|%s|%.2f|%.2f|%u",
         static_cast<int>(currentCfg_.preset),
         currentCfg_.customColorHex.c_str(),
         currentCfg_.customAccentHex.c_str(),
         currentCfg_.customTrailHex.c_str(),
+        currentCfg_.customSkinPath.c_str(),
         currentCfg_.arrowOpacity,
         currentCfg_.glowStrength,
         dpi_);
@@ -729,31 +821,33 @@ void SettingsUI::EnsurePreviewBitmaps() {
     }
     previewCacheKey_ = keyBuf;
 
-    const int tileW = std::max(48, S(91));
-    const int tileH = std::max(32, S(54));
+    const int curTileW = std::max(36, S(56));
+    const int curTileH = std::max(32, S(52));
+    const int trailTileW = std::max(48, S(91));
+    const int trailTileH = std::max(32, S(52));
 
-    // Render all 5 CursorStyle tiles using the EXACT live SdfRasterizer (100% pixel-faithful!)
-    for (int i = 0; i < 5; ++i) {
+    // Render all 6 SDF CursorStyle tiles using the EXACT live SdfRasterizer (100% pixel-faithful!)
+    for (int i = 0; i < 6; ++i) {
         AppConfig sampleCfg = currentCfg_;
         sampleCfg.cursorStyle = static_cast<CursorStyle>(i);
         sampleCfg.trailStyle = TrailStyle::Comet;
-        sampleCfg.arrowSize = 27.0f;
+        sampleCfg.arrowSize = 24.0f;
         sampleCfg.glowStrength = std::max(sampleCfg.glowStrength, 0.24f);
         sampleCfg.speedColors = false;
         sampleCfg.slashEffect = false;
         sampleCfg.sparkParticles = false;
+        sampleCfg.breathingEffect = false;
 
         MotionSnapshot snap{};
         snap.dpiScale = dpiScale;
         const float cursorPx = sampleCfg.arrowSize * dpiScale;
         const bool centered = (i == static_cast<int>(CursorStyle::Osu) || i == static_cast<int>(CursorStyle::Dot));
         if (centered) {
-            snap.headX = tileW * 0.50f;
-            snap.headY = tileH * 0.50f;
+            snap.headX = curTileW * 0.50f;
+            snap.headY = curTileH * 0.50f;
         } else {
-            // Visually center upper-left pointing arrow/paperplane inside the preview tile
-            snap.headX = tileW * 0.50f - cursorPx * 0.23f;
-            snap.headY = tileH * 0.50f - cursorPx * 0.44f;
+            snap.headX = curTileW * 0.50f - cursorPx * 0.23f;
+            snap.headY = curTileH * 0.50f - cursorPx * 0.44f;
         }
         snap.morph = 0.0f;
         snap.arrowAngle = kRestAngleRad;
@@ -764,7 +858,37 @@ void SettingsUI::EnsurePreviewBitmaps() {
         snap.masterOpacity = 1.0f;
         snap.timeSec = 0.5f;
 
-        cursorPreviews_[static_cast<size_t>(i)] = RenderSdfBitmap(previewRast_, tileW, tileH, snap, sampleCfg, true);
+        cursorPreviews_[static_cast<size_t>(i)] = RenderSdfBitmap(previewRast_, curTileW, curTileH, snap, sampleCfg, true);
+    }
+
+    // Render CustomSkin tile preview if a valid skin file is configured
+    customSkinPreview_.reset();
+    if (!currentCfg_.customSkinPath.empty()) {
+        std::wstring wSkin = Utf8ToWide(currentCfg_.customSkinPath);
+        if (!wSkin.empty() && previewSkin_.LoadFromPath(wSkin)) {
+            if (const SkinFrame* fr = previewSkin_.SampleFrame(CursorShape::Arrow, 0.0f)) {
+                auto bmp = std::make_unique<Gdiplus::Bitmap>(curTileW, curTileH, PixelFormat32bppPARGB);
+                if (bmp && bmp->GetLastStatus() == Gdiplus::Ok) {
+                    Gdiplus::Rect rc(0, 0, curTileW, curTileH);
+                    Gdiplus::BitmapData bd{};
+                    if (bmp->LockBits(&rc, Gdiplus::ImageLockModeWrite, PixelFormat32bppPARGB, &bd) == Gdiplus::Ok) {
+                        std::memset(bd.Scan0, 0, static_cast<size_t>(bd.Stride) * static_cast<size_t>(curTileH));
+                        RasterTarget rt{};
+                        rt.bgra = static_cast<uint8_t*>(bd.Scan0);
+                        rt.width = curTileW;
+                        rt.height = curTileH;
+                        rt.strideBytes = bd.Stride;
+                        const float targetSz = std::min(curTileW, curTileH) * 0.68f;
+                        const float scale = targetSz / static_cast<float>(std::max(fr->width, fr->height));
+                        const float hx = (curTileW - fr->width * scale) * 0.5f + fr->hotX * scale;
+                        const float hy = (curTileH - fr->height * scale) * 0.5f + fr->hotY * scale;
+                        CustomSkinManager::CompositeFrame(rt, *fr, hx, hy, targetSz, 1.0f);
+                        bmp->UnlockBits(&bd);
+                        customSkinPreview_ = std::move(bmp);
+                    }
+                }
+            }
+        }
     }
 
     // Render all 5 TrailStyle tiles using the EXACT live SdfRasterizer along an S-curve spline!
@@ -777,6 +901,7 @@ void SettingsUI::EnsurePreviewBitmaps() {
         sampleCfg.speedColors = (sampleCfg.trailStyle == TrailStyle::Comet || sampleCfg.trailStyle == TrailStyle::Neon);
         sampleCfg.slashEffect = false;
         sampleCfg.sparkParticles = false;
+        sampleCfg.breathingEffect = false;
 
         MotionSnapshot snap{};
         snap.dpiScale = dpiScale;
@@ -788,17 +913,17 @@ void SettingsUI::EnsurePreviewBitmaps() {
         snap.timeSec = 1.15f;
 
         const int count = (sampleCfg.trailStyle == TrailStyle::Beads) ? 14 : 26;
-        const float x0 = tileW * 0.16f;
-        const float y0 = tileH * 0.72f;
-        const float x1 = tileW * 0.84f;
-        const float y1 = tileH * 0.28f;
+        const float x0 = trailTileW * 0.16f;
+        const float y0 = trailTileH * 0.72f;
+        const float x1 = trailTileW * 0.84f;
+        const float y1 = trailTileH * 0.28f;
         const float headR = (sampleCfg.trailWidth * 0.46f) * dpiScale;
         snap.trail.reserve(static_cast<size_t>(count));
         for (int k = 0; k < count; ++k) {
             // Index 0 = head (upper-right), index count-1 = tail (lower-left)
             const float u = 1.0f - static_cast<float>(k) / static_cast<float>(count - 1);
             const float px = x0 + (x1 - x0) * u;
-            const float py = y0 + (y1 - y0) * u + std::sin(u * 3.14159265f * 1.35f) * (tileH * 0.14f);
+            const float py = y0 + (y1 - y0) * u + std::sin(u * 3.14159265f * 1.35f) * (trailTileH * 0.14f);
             const float taper = std::pow(u, 0.88f);
             const float rad = std::max(0.8f * dpiScale, headR * (0.20f + 0.80f * taper));
             const float alp = std::clamp(0.14f + 0.86f * std::pow(u, 0.75f), 0.0f, 1.0f);
@@ -807,7 +932,7 @@ void SettingsUI::EnsurePreviewBitmaps() {
         snap.headX = snap.trail.front().x;
         snap.headY = snap.trail.front().y;
 
-        trailPreviews_[static_cast<size_t>(i)] = RenderSdfBitmap(previewRast_, tileW, tileH, snap, sampleCfg, false);
+        trailPreviews_[static_cast<size_t>(i)] = RenderSdfBitmap(previewRast_, trailTileW, trailTileH, snap, sampleCfg, false);
     }
 }
 
@@ -837,70 +962,84 @@ void SettingsUI::RebuildLayout() {
             int col = i % 3;
             int row = i / 3;
             int px = 204 + col * 171;
-            int py = 86 + row * 54;
+            int py = 80 + row * 50;
             const wchar_t* tip = (kPresetOrder[i] == ThemePreset::Custom)
                 ? fc::i18n::Tr(L"Changing preset parameters selects Custom and retains your settings")
                 : fc::i18n::Tr(L"Switch visual presets without changing engine or system options");
-            add(HitKind::PresetTile, i, px, py, 162, 46, tip);
+            add(HitKind::PresetTile, i, px, py, 162, 42, tip);
         }
 
-        // Card 2: 5 Pure-Graphical Cursor Tiles + 5 Trail Tiles (5*94 + 4*8 = 502, centered x=205..707) + 3 Color Swatches
-        for (int i = 0; i < 5; ++i) {
-            add(HitKind::CursorTile, i, 205 + i * 102, 236, 94, 56,
-                CursorStyleDisplayName(static_cast<CursorStyle>(i)));
+        // Card 2: 8 Pure-Graphical Cursor Tiles (8*58 + 7*6 = 506, x = 203..709) + 5 Trail Tiles + 3 Color Swatches
+        for (int i = 0; i < 8; ++i) {
+            const wchar_t* tip = CursorStyleDisplayName(static_cast<CursorStyle>(i));
+            if (i == static_cast<int>(CursorStyle::Native)) {
+                tip = fc::i18n::Tr(L"Keep genuine Windows system cursor and draw fluid trails only");
+            } else if (i == static_cast<int>(CursorStyle::CustomSkin)) {
+                tip = fc::i18n::Tr(L"Import custom .cur / .ani / .png cursor skin (click again to change)");
+            }
+            add(HitKind::CursorTile, i, 203 + i * 64, 222, 58, 54, tip);
         }
         for (int i = 0; i < 5; ++i) {
-            add(HitKind::TrailTile, i, 205 + i * 102, 322, 94, 56,
+            add(HitKind::TrailTile, i, 205 + i * 102, 306, 94, 54,
                 TrailStyleDisplayName(static_cast<TrailStyle>(i)));
         }
-        add(HitKind::ColorSwatch, 0, 204,       406, 162, 32, fc::i18n::Tr(L"Choose pointer color (switches to Custom)"));
-        add(HitKind::ColorSwatch, 1, 204 + 171, 406, 162, 32, fc::i18n::Tr(L"Choose glow/outline color (switches to Custom)"));
-        add(HitKind::ColorSwatch, 2, 204 + 342, 406, 162, 32, fc::i18n::Tr(L"Choose trail color (switches to Custom)"));
+        add(HitKind::ColorSwatch, 0, 204,       390, 162, 32, fc::i18n::Tr(L"Choose pointer color (switches to Custom)"));
+        add(HitKind::ColorSwatch, 1, 204 + 171, 390, 162, 32, fc::i18n::Tr(L"Choose glow/outline color (switches to Custom)"));
+        add(HitKind::ColorSwatch, 2, 204 + 342, 390, 162, 32, fc::i18n::Tr(L"Choose trail color (switches to Custom)"));
 
-        // Card 3: Morph Animation (2 cards: 2*247 + 10 = 504) + High-Speed Effects (3 pills: 3*162 + 2*9 = 504)
-        add(HitKind::MorphTile, 0, 204,       492, 247, 46,
+        // Card 3: Morph Animation (2 cards) + Speed Effects (3 pills) + Real-time Invert & Breathing Glow (2 pills)
+        add(HitKind::MorphTile, 0, 204,       476, 247, 44,
             fc::i18n::Tr(L"Default: stretch along the shape without rotating"));
-        add(HitKind::MorphTile, 1, 204 + 257, 492, 247, 46,
+        add(HitKind::MorphTile, 1, 204 + 257, 476, 247, 44,
             fc::i18n::Tr(L"Classic: rotate toward movement, then return along an arc"));
 
-        add(HitKind::ToggleSwitch, TGL_SPEED_COLORS, 204,       550, 162, 34, fc::i18n::Tr(L"Brighter trail core at higher speeds"));
-        add(HitKind::ToggleSwitch, TGL_SLASH_EFFECT, 204 + 171, 550, 162, 34, fc::i18n::Tr(L"Sharp highlight during fast movement"));
-        add(HitKind::ToggleSwitch, TGL_SPARKS,       204 + 342, 550, 162, 34, fc::i18n::Tr(L"Small sparks behind fast movement"));
+        add(HitKind::ToggleSwitch, TGL_SPEED_COLORS, 204,       528, 162, 32, fc::i18n::Tr(L"Brighter trail core at higher speeds"));
+        add(HitKind::ToggleSwitch, TGL_SLASH_EFFECT, 204 + 171, 528, 162, 32, fc::i18n::Tr(L"Sharp highlight during fast movement"));
+        add(HitKind::ToggleSwitch, TGL_SPARKS,       204 + 342, 528, 162, 32, fc::i18n::Tr(L"Small sparks behind fast movement"));
+
+        add(HitKind::ToggleSwitch, TGL_REAL_INVERT,  204,       566, 247, 32, fc::i18n::Tr(L"True Windows hardware XOR background-inverting cursor"));
+        add(HitKind::ToggleSwitch, TGL_BREATHING,    204 + 257, 566, 247, 32, fc::i18n::Tr(L"Subtle sinusoidal breathing glow while resting"));
     } else if (activeTab_ == 1) {
         // Card 1: 5 Size & Trail Sliders (full inner width 504)
         for (int i = 0; i < 5; ++i) {
-            add(HitKind::Slider, i, 204, 82 + i * 34, 504, 28, fc::i18n::Tr(kSliderSpecs[i].label));
+            add(HitKind::Slider, i, 204, 74 + i * 32, 504, 26, fc::i18n::Tr(kSliderSpecs[i].label));
         }
         // Card 2: 5 Morph & Response Sliders
         for (int i = 0; i < 5; ++i) {
             const wchar_t* tip = (i + 5 == SLD_REMOTE_SCALE)
                 ? fc::i18n::Tr(L"Adjust hardware pointer size in hardware and remote modes")
                 : fc::i18n::Tr(kSliderSpecs[i+5].label);
-            add(HitKind::Slider, i + 5, 204, 300 + i * 34, 504, 28, tip);
+            add(HitKind::Slider, i + 5, 204, 280 + i * 32, 504, 26, tip);
         }
-        // Card 3: 3 Interaction Toggles (symmetrical 3-column row: 3*162 + 2*9 = 504)
-        add(HitKind::ToggleSwitch, TGL_PHYSICS_BLUR, 204,       522, 162, 42, fc::i18n::Tr(L"Motion blur based on physical movement per frame"));
-        add(HitKind::ToggleSwitch, TGL_CLICK_PULSE,  204 + 171, 522, 162, 42, fc::i18n::Tr(L"Brief scale and glow pulse when left-clicking"));
-        add(HitKind::ToggleSwitch, TGL_SHAKE_LOCATE, 204 + 342, 522, 162, 42, fc::i18n::Tr(L"Enlarge pointer when shaking the mouse rapidly"));
+        // Card 3: Trail/Morph master switches (2 cols) + 3 Physics & Interaction toggles (3 cols)
+        add(HitKind::ToggleSwitch, TGL_ENABLE_TRAIL, 204,       494, 247, 38, fc::i18n::Tr(L"Show fluid trail behind fast cursor movement"));
+        add(HitKind::ToggleSwitch, TGL_ENABLE_MORPH, 204 + 257, 494, 247, 38, fc::i18n::Tr(L"Melt cursor smoothly into trail during fast movement"));
+
+        add(HitKind::ToggleSwitch, TGL_PHYSICS_BLUR, 204,       542, 162, 40, fc::i18n::Tr(L"Motion blur based on physical movement per frame"));
+        add(HitKind::ToggleSwitch, TGL_CLICK_PULSE,  204 + 171, 542, 162, 40, fc::i18n::Tr(L"Brief scale and glow pulse when left-clicking"));
+        add(HitKind::ToggleSwitch, TGL_SHAKE_LOCATE, 204 + 342, 542, 162, 40, fc::i18n::Tr(L"Enlarge pointer when shaking the mouse rapidly"));
     } else {
         // Card 1: 3 Render Engine Cards (3*162 + 2*9 = 504)
-        add(HitKind::EngineCard, 0, 204,       86, 162, 86, fc::i18n::Tr(L"CPU tile rendering: about 5 MB RAM, no GPU driver loaded"));
-        add(HitKind::EngineCard, 1, 204 + 171, 86, 162, 86, fc::i18n::Tr(L"Hybrid CPU/GPU tiles with automatic CPU fallback when GPU is busy"));
-        add(HitKind::EngineCard, 2, 204 + 342, 86, 162, 86, fc::i18n::Tr(L"GPU-first tiles, automatic CPU fallback if unavailable or timed out"));
+        add(HitKind::EngineCard, 0, 204,       80, 162, 80, fc::i18n::Tr(L"CPU tile rendering: about 5 MB RAM, no GPU driver loaded"));
+        add(HitKind::EngineCard, 1, 204 + 171, 80, 162, 80, fc::i18n::Tr(L"Hybrid CPU/GPU tiles with automatic CPU fallback when GPU is busy"));
+        add(HitKind::EngineCard, 2, 204 + 342, 80, 162, 80, fc::i18n::Tr(L"GPU-first tiles, automatic CPU fallback if unavailable or timed out"));
 
         // Card 2: Hardware Cursor Toggles (full inner width 504)
-        add(HitKind::ToggleSwitch, TGL_HW_CURSOR,   204, 224, 504, 34, fc::i18n::Tr(L"Render pointer through the hardware cursor; overlay only draws trails"));
-        add(HitKind::ToggleSwitch, TGL_AUTO_REMOTE, 204, 262, 504, 34, fc::i18n::Tr(L"Switch to hardware cursor in Parsec/RDP sessions"));
+        add(HitKind::ToggleSwitch, TGL_HW_CURSOR,   204, 212, 504, 30, fc::i18n::Tr(L"Render pointer through the hardware cursor; overlay only draws trails"));
+        add(HitKind::ToggleSwitch, TGL_AUTO_REMOTE, 204, 246, 504, 30, fc::i18n::Tr(L"Switch to hardware cursor in Parsec/RDP sessions"));
 
-        // Card 3: System & Behavior Toggles (2-col balanced: 2*247 + 10 = 504)
-        add(HitKind::ToggleSwitch, TGL_FULLSCREEN,  204,       346, 247, 34, fc::i18n::Tr(L"Pause in fullscreen games, but retain effects in fullscreen browser video"));
-        add(HitKind::ToggleSwitch, TGL_EXCLUDE_CAP, 204 + 257, 346, 247, 34, fc::i18n::Tr(L"Hide dynamic cursor from screen captures and recordings"));
-        add(HitKind::ToggleSwitch, TGL_HOTKEYS,     204,       386, 247, 34, fc::i18n::Tr(L"Free Ctrl+Alt+M and Ctrl+Alt+S for other apps"));
-        add(HitKind::ToggleSwitch, TGL_AUTOSTART,   204 + 257, 386, 247, 34, fc::i18n::Tr(L"Launch FluidCursor in the background when signing in"));
-        add(HitKind::ToggleSwitch, TGL_HIDE_TRAY,   204,       426, 247, 34, fc::i18n::Tr(L"Hide tray icon; run FluidCursor.exe again to open Settings"));
+        // Card 3: System & Behavior Toggles + Live Hotkey Rebind Pills (2-col balanced: 2*247 + 10 = 504)
+        add(HitKind::ToggleSwitch, TGL_FULLSCREEN,  204,       322, 247, 30, fc::i18n::Tr(L"Pause in fullscreen games, but retain effects in fullscreen browser video"));
+        add(HitKind::ToggleSwitch, TGL_EXCLUDE_CAP, 204 + 257, 322, 247, 30, fc::i18n::Tr(L"Hide dynamic cursor from screen captures and recordings"));
+        add(HitKind::ToggleSwitch, TGL_HOTKEYS,     204,       358, 247, 30, fc::i18n::Tr(L"Free Ctrl+Alt+M and Ctrl+Alt+S for other apps"));
+        add(HitKind::ToggleSwitch, TGL_AUTOSTART,   204 + 257, 358, 247, 30, fc::i18n::Tr(L"Launch FluidCursor in the background when signing in"));
+        add(HitKind::ToggleSwitch, TGL_HIDE_TRAY,   204,       394, 247, 30, fc::i18n::Tr(L"Hide tray icon; run FluidCursor.exe again to open Settings"));
+
+        add(HitKind::HotkeyPill,   0,               204,       434, 247, 36, fc::i18n::Tr(L"Click and press a new key combination (Esc to cancel)"));
+        add(HitKind::HotkeyPill,   1,               204 + 257, 434, 247, 36, fc::i18n::Tr(L"Click and press a new key combination (Esc to cancel)"));
 
         // Card 4: UIAccess Action Button (right-aligned flush to x = 708)
-        add(HitKind::ActionButton, ACT_UIACCESS, 590, 524, 118, 38,
+        add(HitKind::ActionButton, ACT_UIACCESS, 590, 532, 118, 38,
             fc::i18n::Tr(L"Enable system UI overlay over Start, system controls and IME candidate windows"));
     }
 }
@@ -1026,7 +1165,7 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
             DrawRoundRect(g, embRim, bx + 0.5f, by + 0.5f, bsz - 1.0f, bsz - 1.0f, Sf(9.0f));
             if (cursorPreviews_[0]) {
                 g.DrawImage(cursorPreviews_[0].get(),
-                    Gdiplus::RectF(bx - Sf(6.0f), by - Sf(2.0f), bsz + Sf(12.0f), bsz + Sf(4.0f)));
+                    Gdiplus::RectF(bx + Sf(1.0f), by + Sf(1.0f), bsz - Sf(2.0f), bsz - Sf(2.0f)));
             }
 
             drawText(L"FluidCursor", -1, &fBrand,
@@ -1087,56 +1226,56 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
 
         if (activeTab_ == 0) {
             drawText(fc::i18n::Tr(L"Appearance & presets"), -1, &fPageTitle,
-                Gdiplus::RectF(Sf(190.0f), Sf(14.0f), Sf(240.0f), Sf(26.0f)), &sfLeft, &brPrimary);
+                Gdiplus::RectF(Sf(190.0f), Sf(12.0f), Sf(240.0f), Sf(24.0f)), &sfLeft, &brPrimary);
             drawText(fc::i18n::Tr(L"Changes apply immediately"), -1, &fSmall,
-                Gdiplus::RectF(Sf(500.0f), Sf(18.0f), Sf(222.0f), Sf(20.0f)), &sfRight, &brMuted);
+                Gdiplus::RectF(Sf(500.0f), Sf(15.0f), Sf(222.0f), Sf(18.0f)), &sfRight, &brMuted);
 
-            drawCardShell(190, 48, 532, 150, fc::i18n::Tr(L"Visual preset"), fc::i18n::Tr(L"Edits below switch to Custom"));
+            drawCardShell(190, 44, 532, 142, fc::i18n::Tr(L"Visual preset"), fc::i18n::Tr(L"Edits below switch to Custom"));
             {
                 Gdiplus::SolidBrush cBr(pal.cardBg);
                 Gdiplus::Pen cPen(pal.cardBorder, 1.0f);
-                FillRoundRect(g, cBr, Sf(190.0f), Sf(208.0f), Sf(532.0f), Sf(240.0f), Sf(12.0f));
-                DrawRoundRect(g, cPen, Sf(190.0f) + 0.5f, Sf(208.0f) + 0.5f, Sf(532.0f) - 1.0f, Sf(240.0f) - 1.0f, Sf(12.0f));
-                drawText(fc::i18n::Tr(L"Pointer style"), -1, &fCardTitle, Gdiplus::RectF(Sf(204.0f), Sf(214.0f), Sf(140.0f), Sf(18.0f)), &sfLeft, &brPrimary);
-                drawText(fc::i18n::Tr(L"Hover to preview name"), -1, &fSmall, Gdiplus::RectF(Sf(520.0f), Sf(215.0f), Sf(186.0f), Sf(16.0f)), &sfRight, &brMuted);
-                drawText(fc::i18n::Tr(L"Trail style"), -1, &fCardTitle, Gdiplus::RectF(Sf(204.0f), Sf(300.0f), Sf(140.0f), Sf(18.0f)), &sfLeft, &brPrimary);
-                drawText(fc::i18n::Tr(L"Color tuning"), -1, &fCardTitle, Gdiplus::RectF(Sf(204.0f), Sf(386.0f), Sf(140.0f), Sf(18.0f)), &sfLeft, &brPrimary);
+                FillRoundRect(g, cBr, Sf(190.0f), Sf(194.0f), Sf(532.0f), Sf(242.0f), Sf(12.0f));
+                DrawRoundRect(g, cPen, Sf(190.0f) + 0.5f, Sf(194.0f) + 0.5f, Sf(532.0f) - 1.0f, Sf(242.0f) - 1.0f, Sf(12.0f));
+                drawText(fc::i18n::Tr(L"Pointer style"), -1, &fCardTitle, Gdiplus::RectF(Sf(204.0f), Sf(200.0f), Sf(140.0f), Sf(18.0f)), &sfLeft, &brPrimary);
+                drawText(fc::i18n::Tr(L"Hover to preview name"), -1, &fSmall, Gdiplus::RectF(Sf(520.0f), Sf(201.0f), Sf(186.0f), Sf(16.0f)), &sfRight, &brMuted);
+                drawText(fc::i18n::Tr(L"Trail style"), -1, &fCardTitle, Gdiplus::RectF(Sf(204.0f), Sf(284.0f), Sf(140.0f), Sf(18.0f)), &sfLeft, &brPrimary);
+                drawText(fc::i18n::Tr(L"Color tuning"), -1, &fCardTitle, Gdiplus::RectF(Sf(204.0f), Sf(368.0f), Sf(140.0f), Sf(18.0f)), &sfLeft, &brPrimary);
             }
-            drawCardShell(190, 458, 532, 138, fc::i18n::Tr(L"Morph & speed effects"));
+            drawCardShell(190, 444, 532, 162, fc::i18n::Tr(L"Morph & speed effects"));
         } else if (activeTab_ == 1) {
             drawText(fc::i18n::Tr(L"Motion & behavior"), -1, &fPageTitle,
-                Gdiplus::RectF(Sf(190.0f), Sf(14.0f), Sf(260.0f), Sf(26.0f)), &sfLeft, &brPrimary);
+                Gdiplus::RectF(Sf(190.0f), Sf(12.0f), Sf(260.0f), Sf(24.0f)), &sfLeft, &brPrimary);
             drawText(fc::i18n::Tr(L"Drag or scroll to tune | live preview"), -1, &fSmall,
-                Gdiplus::RectF(Sf(460.0f), Sf(18.0f), Sf(262.0f), Sf(20.0f)), &sfRight, &brMuted);
+                Gdiplus::RectF(Sf(460.0f), Sf(15.0f), Sf(262.0f), Sf(18.0f)), &sfRight, &brMuted);
 
-            drawCardShell(190, 48,  532, 210, fc::i18n::Tr(L"Size & trail"));
-            drawCardShell(190, 266, 532, 210, fc::i18n::Tr(L"Morph & response"));
-            drawCardShell(190, 484, 532, 96,  fc::i18n::Tr(L"Interactions & physics"));
+            drawCardShell(190, 44,  532, 198, fc::i18n::Tr(L"Size & trail"));
+            drawCardShell(190, 250, 532, 198, fc::i18n::Tr(L"Morph & response"));
+            drawCardShell(190, 456, 532, 150, fc::i18n::Tr(L"Interactions & physics"));
         } else {
             drawText(fc::i18n::Tr(L"Engine & system integration"), -1, &fPageTitle,
-                Gdiplus::RectF(Sf(190.0f), Sf(14.0f), Sf(260.0f), Sf(26.0f)), &sfLeft, &brPrimary);
+                Gdiplus::RectF(Sf(190.0f), Sf(12.0f), Sf(260.0f), Sf(24.0f)), &sfLeft, &brPrimary);
             drawText(fc::i18n::Tr(L"Low latency | low VRAM | fallback"), -1, &fSmall,
-                Gdiplus::RectF(Sf(460.0f), Sf(18.0f), Sf(262.0f), Sf(20.0f)), &sfRight, &brMuted);
+                Gdiplus::RectF(Sf(460.0f), Sf(15.0f), Sf(262.0f), Sf(18.0f)), &sfRight, &brMuted);
 
-            drawCardShell(190, 48,  532, 138, fc::i18n::Tr(L"Rendering mode"), fc::i18n::Tr(L"GPU driver unloaded when GPU mode is off"));
-            drawCardShell(190, 194, 532, 110, fc::i18n::Tr(L"Hardware pointer mode"));
-            drawCardShell(190, 312, 532, 160, fc::i18n::Tr(L"Behavior & system"));
-            drawCardShell(190, 480, 532, 116, nullptr);
+            drawCardShell(190, 44,  532, 128, fc::i18n::Tr(L"Rendering mode"), fc::i18n::Tr(L"GPU driver unloaded when GPU mode is off"));
+            drawCardShell(190, 180, 532, 100, fc::i18n::Tr(L"Hardware pointer mode"));
+            drawCardShell(190, 288, 532, 198, fc::i18n::Tr(L"Behavior & system"));
+            drawCardShell(190, 494, 532, 112, nullptr);
 
             // UIAccess Banner text inside Card 4
             drawText(fc::i18n::Tr(L"System UI overlay (UIAccess)"), -1, &fCardTitle,
-                Gdiplus::RectF(Sf(206.0f), Sf(498.0f), Sf(260.0f), Sf(20.0f)), &sfLeft, &brPrimary);
+                Gdiplus::RectF(Sf(206.0f), Sf(508.0f), Sf(260.0f), Sf(20.0f)), &sfLeft, &brPrimary);
             {
                 Gdiplus::SolidBrush stBg(currentUIAccess_ ? pal.successSoft : pal.tileBg);
                 Gdiplus::SolidBrush stTxt(currentUIAccess_ ? pal.success : pal.textMuted);
-                FillRoundRect(g, stBg, Sf(396.0f), Sf(499.0f), Sf(54.0f), Sf(19.0f), Sf(9.5f));
+                FillRoundRect(g, stBg, Sf(396.0f), Sf(509.0f), Sf(54.0f), Sf(19.0f), Sf(9.5f));
                 drawText(currentUIAccess_ ? fc::i18n::Tr(L"Enabled") : fc::i18n::Tr(L"Disabled"), -1, &fMicro,
-                    Gdiplus::RectF(Sf(396.0f), Sf(499.0f), Sf(54.0f), Sf(19.0f)), &sfCenter, &stTxt);
+                    Gdiplus::RectF(Sf(396.0f), Sf(509.0f), Sf(54.0f), Sf(19.0f)), &sfCenter, &stTxt);
             }
             drawText(fc::i18n::Tr(L"Draw over Start, volume controls and IME windows"), -1, &fSmall,
-                Gdiplus::RectF(Sf(206.0f), Sf(526.0f), Sf(368.0f), Sf(20.0f)), &sfLeft, &brSecondary);
+                Gdiplus::RectF(Sf(206.0f), Sf(536.0f), Sf(368.0f), Sf(20.0f)), &sfLeft, &brSecondary);
             drawText(fc::i18n::Tr(L"Uses a locally trusted self-signed certificate; no extra service"), -1, &fSmall,
-                Gdiplus::RectF(Sf(206.0f), Sf(548.0f), Sf(368.0f), Sf(18.0f)), &sfLeft, &brMuted);
+                Gdiplus::RectF(Sf(206.0f), Sf(558.0f), Sf(368.0f), Sf(18.0f)), &sfLeft, &brMuted);
         }
 
         // 5. Render Interactive HitItems
@@ -1155,6 +1294,10 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
             case TGL_HOTKEYS:      return currentCfg_.enableHotkeys;
             case TGL_AUTOSTART:    return currentAutoStart_;
             case TGL_HIDE_TRAY:    return currentCfg_.hideTrayIcon;
+            case TGL_ENABLE_TRAIL: return currentCfg_.enableTrail;
+            case TGL_ENABLE_MORPH: return currentCfg_.enableMorph;
+            case TGL_REAL_INVERT:  return currentCfg_.realInvertCursor;
+            case TGL_BREATHING:    return currentCfg_.breathingEffect;
             default: return false;
             }
         };
@@ -1174,6 +1317,10 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
             case TGL_HOTKEYS:      return fc::i18n::Tr(L"Enable global hotkeys");
             case TGL_AUTOSTART:    return fc::i18n::Tr(L"Start with Windows");
             case TGL_HIDE_TRAY:    return fc::i18n::Tr(L"Hide tray icon");
+            case TGL_ENABLE_TRAIL: return fc::i18n::Tr(L"Enable fluid trail");
+            case TGL_ENABLE_MORPH: return fc::i18n::Tr(L"Enable move morph");
+            case TGL_REAL_INVERT:  return fc::i18n::Tr(L"Real-time invert");
+            case TGL_BREATHING:    return fc::i18n::Tr(L"Breathing glow");
             default: return L"";
             }
         };
@@ -1260,9 +1407,17 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
                     FillRoundRect(g, hov, x, y, w, h, Sf(9.0f));
                 }
 
-                Gdiplus::Bitmap* bmp = isCursor
-                    ? cursorPreviews_[static_cast<size_t>(item.id)].get()
-                    : trailPreviews_[static_cast<size_t>(item.id)].get();
+                Gdiplus::Bitmap* bmp = nullptr;
+                if (isCursor) {
+                    if (item.id >= 0 && item.id < 6) {
+                        bmp = cursorPreviews_[static_cast<size_t>(item.id)].get();
+                    } else if (item.id == static_cast<int>(CursorStyle::CustomSkin)) {
+                        bmp = customSkinPreview_.get();
+                    }
+                } else {
+                    bmp = trailPreviews_[static_cast<size_t>(item.id)].get();
+                }
+
                 if (bmp) {
                     Gdiplus::GraphicsPath clipP;
                     AddRoundRect(clipP, x + 1.0f, y + 1.0f, w - 2.0f, h - 2.0f, Sf(8.0f));
@@ -1270,6 +1425,10 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
                     g.SetClip(&clipP);
                     g.DrawImage(bmp, Gdiplus::RectF(x + 1.0f, y + 1.0f, w - 2.0f, h - 2.0f));
                     g.Restore(st);
+                } else if (isCursor && item.id == static_cast<int>(CursorStyle::Native)) {
+                    DrawNativeCursorGlyph(g, x + w * 0.5f, y + h * 0.5f, std::min(w, h) * 0.80f);
+                } else if (isCursor && item.id == static_cast<int>(CursorStyle::CustomSkin)) {
+                    DrawImportSkinGlyph(g, x + w * 0.5f, y + h * 0.5f, std::min(w, h) * 0.86f, pal.accent, Gdiplus::Color(225, 226, 232, 240));
                 }
 
                 Gdiplus::Pen bd(sel ? pal.accentBorder : (isHover ? pal.tileBorder : pal.cardBorder),
@@ -1441,7 +1600,37 @@ void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
                     Gdiplus::RectF(x + Sf(12.0f), y + Sf(38.0f), w - Sf(24.0f), Sf(18.0f)), &sfLeft,
                     sel ? &brAccent : &brSecondary);
                 drawText(stat2[item.id], -1, &fSmall,
-                    Gdiplus::RectF(x + Sf(12.0f), y + Sf(58.0f), w - Sf(24.0f), Sf(18.0f)), &sfLeft, &brMuted);
+                    Gdiplus::RectF(x + Sf(12.0f), y + Sf(54.0f), w - Sf(24.0f), Sf(18.0f)), &sfLeft, &brMuted);
+                break;
+            }
+
+            case HitKind::HotkeyPill: {
+                const bool capturing = (capturingHotkeyId_ == item.id);
+                Gdiplus::SolidBrush bg(capturing ? pal.accentSoft : (isHover ? pal.tileHover : pal.tileBg));
+                Gdiplus::Pen bd(capturing ? pal.accentBorder : (isHover ? pal.tileBorder : pal.cardBorder),
+                                capturing ? Sf(1.5f) : 1.0f);
+                FillRoundRect(g, bg, x, y, w, h, Sf(8.0f));
+                DrawRoundRect(g, bd, x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, Sf(8.0f));
+
+                const wchar_t* lbl = (item.id == 0) ? fc::i18n::Tr(L"Toggle hotkey") : fc::i18n::Tr(L"Settings hotkey");
+                drawText(lbl, -1, &fBody,
+                    Gdiplus::RectF(x + Sf(10.0f), y, w - Sf(116.0f), h), &sfLeft, &brPrimary);
+
+                const float badgeW = Sf(96.0f);
+                const float badgeH = h - Sf(10.0f);
+                const float bx = x + w - badgeW - Sf(8.0f);
+                const float by = y + Sf(5.0f);
+                Gdiplus::SolidBrush bBg(capturing ? pal.accent : pal.cardBg);
+                Gdiplus::Pen bBd(capturing ? pal.accent : pal.tileBorder, 1.0f);
+                FillRoundRect(g, bBg, bx, by, badgeW, badgeH, Sf(6.0f));
+                DrawRoundRect(g, bBd, bx + 0.5f, by + 0.5f, badgeW - 1.0f, badgeH - 1.0f, Sf(6.0f));
+
+                std::wstring keyTxt = capturing
+                    ? std::wstring(fc::i18n::Tr(L"Press keys..."))
+                    : Utf8ToWide(item.id == 0 ? currentCfg_.toggleHotkey : currentCfg_.settingsHotkey);
+                Gdiplus::SolidBrush kBr(capturing ? Gdiplus::Color(255, 12, 18, 28) : pal.accent);
+                drawText(keyTxt.c_str(), -1, capturing ? &fMicro : &fMono,
+                    Gdiplus::RectF(bx + Sf(4.0f), by, badgeW - Sf(8.0f), badgeH), &sfCenter, &kBr);
                 break;
             }
 
@@ -1572,12 +1761,81 @@ void SettingsUI::NudgeSlider(int sliderId, int stepDelta) {
     NotifyConfigChanged(true, spec.affectsPreset);
 }
 
+bool SettingsUI::PickCustomSkinFile() {
+    wchar_t fileBuf[MAX_PATH * 2]{};
+    if (!currentCfg_.customSkinPath.empty()) {
+        std::wstring existing = Utf8ToWide(currentCfg_.customSkinPath);
+        wcsncpy_s(fileBuf, existing.c_str(), _TRUNCATE);
+    }
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = hwnd_;
+    ofn.lpstrFilter = L"Cursor Skins (*.cur;*.ani;*.png)\0*.cur;*.ani;*.png\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = fileBuf;
+    ofn.nMaxFile = static_cast<DWORD>(std::size(fileBuf));
+    ofn.lpstrTitle = fc::i18n::Tr(L"Select Cursor Skin (.cur / .ani / .png)");
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (!GetOpenFileNameW(&ofn)) {
+        return false;
+    }
+    std::wstring chosen(fileBuf);
+    if (!previewSkin_.LoadFromPath(chosen)) {
+        return false;
+    }
+    currentCfg_.customSkinPath = WideToUtf8(chosen);
+    previewCacheKey_.clear();
+    return true;
+}
+
+bool SettingsUI::HandleHotkeyCaptureKey(WPARAM vk) {
+    if (capturingHotkeyId_ < 0) return false;
+    if (vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL ||
+        vk == VK_MENU || vk == VK_LMENU || vk == VK_RMENU ||
+        vk == VK_SHIFT || vk == VK_LSHIFT || vk == VK_RSHIFT ||
+        vk == VK_LWIN || vk == VK_RWIN) {
+        return false;
+    }
+    std::string keyName = VkToKeyName(vk);
+    if (keyName.empty()) return false;
+
+    const bool ctrl  = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+    const bool alt   = (GetKeyState(VK_MENU) & 0x8000) != 0;
+    const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+    const bool win   = ((GetKeyState(VK_LWIN) & 0x8000) != 0) || ((GetKeyState(VK_RWIN) & 0x8000) != 0);
+    const bool isFn  = (vk >= VK_F1 && vk <= VK_F12);
+    if (!ctrl && !alt && !shift && !win && !isFn) {
+        return false;
+    }
+
+    std::string spec;
+    if (ctrl)  spec += "Ctrl+";
+    if (alt)   spec += "Alt+";
+    if (shift) spec += "Shift+";
+    if (win)   spec += "Win+";
+    spec += keyName;
+
+    UINT testMods = 0, testVk = 0;
+    if (!ConfigManager::ParseHotkeySpec(spec, testMods, testVk)) {
+        return false;
+    }
+
+    if (capturingHotkeyId_ == 0) {
+        currentCfg_.toggleHotkey = spec;
+    } else {
+        currentCfg_.settingsHotkey = spec;
+    }
+    capturingHotkeyId_ = -1;
+    NotifyConfigChanged(true, false);
+    return true;
+}
+
 void SettingsUI::HandleClick(const HitItem& item) {
     switch (item.kind) {
     case HitKind::NavTab:
         if (activeTab_ != item.id) {
             activeTab_ = item.id;
             hoverIndex_ = -1;
+            capturingHotkeyId_ = -1;
             RebuildLayout();
             SetTooltipText(L"", {});
             RequestRepaint();
@@ -1598,6 +1856,18 @@ void SettingsUI::HandleClick(const HitItem& item) {
     }
 
     case HitKind::CursorTile:
+        if (item.id == static_cast<int>(CursorStyle::CustomSkin)) {
+            if (currentCfg_.cursorStyle == CursorStyle::CustomSkin || currentCfg_.customSkinPath.empty()) {
+                if (PickCustomSkinFile()) {
+                    currentCfg_.cursorStyle = CursorStyle::CustomSkin;
+                    NotifyConfigChanged(true, true);
+                }
+            } else {
+                currentCfg_.cursorStyle = CursorStyle::CustomSkin;
+                NotifyConfigChanged(true, true);
+            }
+            break;
+        }
         currentCfg_.cursorStyle = static_cast<CursorStyle>(item.id);
         NotifyConfigChanged(true, true);
         break;
@@ -1645,6 +1915,10 @@ void SettingsUI::HandleClick(const HitItem& item) {
         case TGL_EXCLUDE_CAP:  currentCfg_.excludeFromCapture = !currentCfg_.excludeFromCapture; break;
         case TGL_HOTKEYS:      currentCfg_.enableHotkeys = !currentCfg_.enableHotkeys; break;
         case TGL_HIDE_TRAY:    currentCfg_.hideTrayIcon = !currentCfg_.hideTrayIcon; break;
+        case TGL_ENABLE_TRAIL: currentCfg_.enableTrail = !currentCfg_.enableTrail; break;
+        case TGL_ENABLE_MORPH: currentCfg_.enableMorph = !currentCfg_.enableMorph; break;
+        case TGL_REAL_INVERT:  currentCfg_.realInvertCursor = !currentCfg_.realInvertCursor; affectsPreset = true; break;
+        case TGL_BREATHING:    currentCfg_.breathingEffect = !currentCfg_.breathingEffect; break;
         case TGL_AUTOSTART:
             currentAutoStart_ = !currentAutoStart_;
             if (callbacks_.onAutoStartChanged) callbacks_.onAutoStartChanged(currentAutoStart_);
@@ -1656,6 +1930,11 @@ void SettingsUI::HandleClick(const HitItem& item) {
         NotifyConfigChanged(true, affectsPreset);
         break;
     }
+
+    case HitKind::HotkeyPill:
+        capturingHotkeyId_ = (capturingHotkeyId_ == item.id) ? -1 : item.id;
+        RequestRepaint();
+        break;
 
     case HitKind::ActionButton:
         if (item.id == ACT_LANGUAGE) {
@@ -1789,6 +2068,10 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         UpdateHover(x, y);
         if (hoverIndex_ >= 0) {
             const HitItem& item = hitItems_[static_cast<size_t>(hoverIndex_)];
+            if (item.kind != HitKind::HotkeyPill && capturingHotkeyId_ >= 0) {
+                capturingHotkeyId_ = -1;
+                RequestRepaint();
+            }
             if (item.kind == HitKind::Slider) {
                 activeSliderId_ = item.id;
                 SetCapture(hwnd);
@@ -1797,6 +2080,9 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 pressedIndex_ = hoverIndex_;
                 HandleClick(item);
             }
+        } else if (capturingHotkeyId_ >= 0) {
+            capturingHotkeyId_ = -1;
+            RequestRepaint();
         }
         return 0;
     }
@@ -1829,6 +2115,17 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     }
 
     case WM_KEYDOWN:
+    case WM_SYSKEYDOWN:
+        if (capturingHotkeyId_ >= 0) {
+            if (wParam == VK_ESCAPE) {
+                capturingHotkeyId_ = -1;
+                RequestRepaint();
+                return 0;
+            }
+            HandleHotkeyCaptureKey(wParam);
+            return 0;
+        }
+        if (msg == WM_SYSKEYDOWN) break;
         if (wParam == VK_ESCAPE) {
             DestroyWindow(hwnd);
             return 0;
@@ -1881,6 +2178,7 @@ LRESULT SettingsUI::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_DESTROY:
         activeSliderId_ = -1;
         hoverIndex_ = -1;
+        capturingHotkeyId_ = -1;
         trackingMouse_ = false;
         hwnd_ = nullptr;
         tooltipHwnd_ = nullptr;

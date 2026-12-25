@@ -158,6 +158,12 @@ void MotionEngine::OnMouseButton(bool down, float x, float y, double nowSec) {
         clickPulseStartSec_ = nowSec;
         clickPulseX_ = x;
         clickPulseY_ = y;
+        // Clear pending shake reversals on click so rapid desktop clicks/refresh never false-trigger locate
+        shakeReversals_.clear();
+        shakeDirX_ = 0;
+        shakeDirY_ = 0;
+        shakeRunDipX_ = 0.0f;
+        shakeRunDipY_ = 0.0f;
     }
 }
 
@@ -460,41 +466,44 @@ void MotionEngine::StepInto(
     float frameDispPx = FastLen(frameDx, frameDy);
     float frameDispDip = frameDispPx / std::max(dpiScale, 0.5f);
 
-    // Shake-to-locate detector (macOS-style rapid back-and-forth enlargement)
+    // Shake-to-locate detector (macOS-style intentional rapid back-and-forth enlargement)
     if (cfg.shakeToLocate) {
+        const bool recentClick = buttonDown_ || ((nowSec - clickPulseStartSec_) < 0.26);
         const float dxDip = frameDx / std::max(dpiScale, 0.5f);
         const float dyDip = frameDy / std::max(dpiScale, 0.5f);
-        constexpr float kStrokeMinDip = 18.0f;
-        constexpr double kShakeWindowSec = 0.55;
+        constexpr float kStrokeMinDip = 44.0f;
+        constexpr double kShakeWindowSec = 0.42;
 
         bool addedReversal = false;
-        auto updateAxis = [&](float deltaDip, int& dir, float& runDip) {
-            if (std::abs(deltaDip) < 1.0f) return;
-            int s = (deltaDip > 0.0f) ? 1 : -1;
-            if (dir == 0) {
-                dir = s;
-                runDip = std::abs(deltaDip);
-            } else if (s == dir) {
-                runDip += std::abs(deltaDip);
-            } else {
-                if (runDip >= kStrokeMinDip) {
-                    shakeReversals_.push_back({ nowSec, runDip });
-                    addedReversal = true;
+        if (!recentClick) {
+            auto updateAxis = [&](float deltaDip, int& dir, float& runDip) {
+                if (std::abs(deltaDip) < 1.5f) return;
+                int s = (deltaDip > 0.0f) ? 1 : -1;
+                if (dir == 0) {
+                    dir = s;
+                    runDip = std::abs(deltaDip);
+                } else if (s == dir) {
+                    runDip += std::abs(deltaDip);
+                } else {
+                    if (runDip >= kStrokeMinDip) {
+                        shakeReversals_.push_back({ nowSec, runDip });
+                        addedReversal = true;
+                    }
+                    dir = s;
+                    runDip = std::abs(deltaDip);
                 }
-                dir = s;
-                runDip = std::abs(deltaDip);
-            }
-        };
-        updateAxis(dxDip, shakeDirX_, shakeRunDipX_);
-        updateAxis(dyDip, shakeDirY_, shakeRunDipY_);
+            };
+            updateAxis(dxDip, shakeDirX_, shakeRunDipX_);
+            updateAxis(dyDip, shakeDirY_, shakeRunDipY_);
+        }
 
         while (!shakeReversals_.empty() && (nowSec - shakeReversals_.front().t) > kShakeWindowSec) {
             shakeReversals_.pop_front();
         }
-        if (addedReversal && shakeReversals_.size() >= 4) {
+        if (addedReversal && shakeReversals_.size() >= 5) {
             float totalDip = 0.0f;
             for (const auto& ev : shakeReversals_) totalDip += ev.distDip;
-            if (totalDip >= 300.0f) {
+            if (totalDip >= 460.0f) {
                 shakeBoostUntilSec_ = nowSec + 0.90;
             }
         }
@@ -613,6 +622,10 @@ void MotionEngine::StepInto(
         targetMorph = SmoothStep(cfg.morphStartSpeed, cfg.morphFullSpeed, smoothSpeedDip_);
     }
 
+    if (!cfg.enableTrail && !cfg.enableMorph) {
+        targetMorph = 0.0f;
+    }
+
     // While shake-to-locate enlargement is active, keep the cursor visible & crisp instead of melting away
     if (shakeScale_ > 1.05f) {
         targetMorph *= (1.0f - SmoothStep(1.05f, 1.55f, shakeScale_));
@@ -659,10 +672,10 @@ void MotionEngine::StepInto(
         wasMorphedHigh_ = false;
     }
 
-    // Strictly suppress any trail before the cursor actually begins morphing
-    float trailTarget = cfg.physicsMotionBlur
-        ? SmoothStep(0.03f, 0.32f, morph_)
-        : SmoothStep(0.06f, 0.42f, morph_);
+    // Strictly suppress any trail before motion exceeds start threshold (or when enableTrail is off)
+    float trailTarget = cfg.enableTrail
+        ? (cfg.physicsMotionBlur ? SmoothStep(0.03f, 0.32f, morph_) : SmoothStep(0.06f, 0.42f, morph_))
+        : 0.0f;
     float trailTau = (trailTarget > trailVis_) ? 0.018f : std::min(0.050f, cfg.morphOutMs * 0.00050f);
     trailVis_ += (trailTarget - trailVis_) * (1.0f - std::exp(-dt / std::max(trailTau, 0.008f)));
     if (morph_ <= 0.02f && targetMorph == 0.0f) {
@@ -761,13 +774,19 @@ void MotionEngine::StepInto(
         fadeSettled = true;
     }
 
-    // 8. Tactile click spring
+    // 8. Tactile click spring (substepped for unconditional stability even under 50ms frame spikes)
     float targetClickScale = (cfg.clickPulse && buttonDown_) ? 0.87f : 1.0f;
     const float kSpring = 420.0f;
     const float kDamp = 32.0f;
-    float force = (targetClickScale - clickScale_) * kSpring - clickScaleVel_ * kDamp;
-    clickScaleVel_ += force * dt;
-    clickScale_ += clickScaleVel_ * dt;
+    float remDt = dt;
+    while (remDt > 0.0f) {
+        float stepDt = std::min(remDt, 0.008f);
+        float force = (targetClickScale - clickScale_) * kSpring - clickScaleVel_ * kDamp;
+        clickScaleVel_ += force * stepDt;
+        clickScale_ += clickScaleVel_ * stepDt;
+        remDt -= stepDt;
+    }
+    clickScale_ = std::clamp(clickScale_, 0.5f, 1.5f);
     if (std::abs(clickScale_ - 1.0f) < 0.001f && std::abs(clickScaleVel_) < 0.005f && !buttonDown_) {
         clickScale_ = 1.0f;
         clickScaleVel_ = 0.0f;
@@ -781,9 +800,11 @@ void MotionEngine::StepInto(
         }
     }
 
-    // 9. Build smooth ribbon trail
-    BuildSmoothTrail(nowSec, dt, dpiScale, cfg, trailVis_, maxPhysTrailLenPx, frameDispPx, snap.trail);
-    UpdateSparks(nowSec, dt, cfg, snap);
+    // 9. Build smooth ribbon trail (when trail is enabled)
+    if (cfg.enableTrail) {
+        BuildSmoothTrail(nowSec, dt, dpiScale, cfg, trailVis_, maxPhysTrailLenPx, frameDispPx, snap.trail);
+        UpdateSparks(nowSec, dt, cfg, snap);
+    }
     prevFrameX_ = headX_;
     prevFrameY_ = headY_;
 
@@ -877,10 +898,10 @@ void MotionEngine::StepInto(
 
     snap.headX = headX_;
     snap.headY = headY_;
-    snap.morph = morph_;
-    snap.arrowAngle = renderAngle_;
+    snap.morph = cfg.enableMorph ? morph_ : 0.0f;
+    snap.arrowAngle = cfg.enableMorph ? renderAngle_ : kRestAngleRad;
     snap.speedDip = smoothSpeedDip_;
-    if (cfg.slashEffect && snap.trail.size() >= 2) {
+    if (cfg.enableTrail && cfg.slashEffect && snap.trail.size() >= 2) {
         snap.slash = SmoothStep(cfg.morphFullSpeed * 0.75f, cfg.morphFullSpeed * 2.75f, smoothSpeedDip_)
                    * SmoothStep(0.12f, 0.70f, morph_);
     }
@@ -897,7 +918,7 @@ void MotionEngine::StepInto(
     snap.prevShape = std::to_underlying(prevShape_);
     snap.currShape = std::to_underlying(currShape_);
     snap.shapeBlend = shapeEased;
-    snap.curveSpin = useSpinAnim
+    snap.curveSpin = (cfg.enableMorph && useSpinAnim)
         ? std::clamp(latchedSpin_ * std::sin(morph_ * kPi) + recoverySpinPulse_ * 0.5f, -1.0f, 1.0f)
         : 0.0f;
     snap.masterOpacity = SmoothStep(0.0f, 1.0f, idleFade_);
@@ -912,6 +933,9 @@ void MotionEngine::StepInto(
     snap.nextAutoHideWakeSec = nextAutoHideWakeSec;
 
     bool animatedShape = showCursorShape && (IsAnimatedCursorShape(currShape_) || IsAnimatedCursorShape(prevShape_));
+    if (cfg.breathingEffect && showCursorShape && snap.masterOpacity > 0.01f) {
+        animatedShape = true;
+    }
     bool angleSettled = std::abs(WrapAngleDelta(kRestAngleRad, renderAngle_)) < 0.004f;
     bool spinSettled = (std::abs(recoverySpinPulse_) < 0.01f && std::abs(latchedSpin_) < 0.015f);
     bool shapeSettled = (shapeBlendRaw_ >= 1.0f);

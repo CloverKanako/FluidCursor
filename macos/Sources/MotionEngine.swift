@@ -314,9 +314,15 @@ final class MotionEngine {
         let targetClickScale: Float = (cfg.clickPulse && buttonDown) ? 0.87 : 1.0
         let kSpring: Float = 420
         let kDamp: Float = 32
-        let force = (targetClickScale - clickScale) * kSpring - clickScaleVel * kDamp
-        clickScaleVel += force * dt
-        clickScale += clickScaleVel * dt
+        var remDt = dt
+        while remDt > 0 {
+            let stepDt = Swift.min(remDt, 0.008)
+            let force = (targetClickScale - clickScale) * kSpring - clickScaleVel * kDamp
+            clickScaleVel += force * stepDt
+            clickScale += clickScaleVel * stepDt
+            remDt -= stepDt
+        }
+        clickScale = clampf(clickScale, 0.5, 1.5)
         if abs(clickScale - 1) < 0.001 && abs(clickScaleVel) < 0.005 && !buttonDown {
             clickScale = 1
             clickScaleVel = 0

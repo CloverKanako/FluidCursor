@@ -11,8 +11,9 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/FluidCursor.icns "$APP/Contents/Resources/FluidCursor.icns"
 
-echo "== compiling =="
-swiftc -O -swift-version 5 -target arm64-apple-macos14.0 \
+ARCH="${ARCH:-$(uname -m)}"
+echo "== compiling ($ARCH) =="
+swiftc -O -swift-version 5 -target "${ARCH}-apple-macos14.0" \
   -framework AppKit -framework Metal -framework QuartzCore -framework Carbon \
   -o "$APP/Contents/MacOS/$APP_NAME" \
   Sources/*.swift

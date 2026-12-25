@@ -112,7 +112,7 @@ final class FluidRenderer {
             let b = 54 + i * 4
             u[b] = n.x
             u[b + 1] = n.y
-            u[b + 2] = n.radius
+            u[b + 2] = n.radius * theme.trailWidthScale
             u[b + 3] = n.alpha
         }
 

@@ -104,6 +104,85 @@ bool TestShakeToLocate() {
 
     std::printf("PASS shakeToLocate: peakScale=%.2fx -> recovered to %.2fx (idle)\n",
                 peakScale, restSnap.clickScale);
+
+    // Rapid small micro-jitters while clicking refresh repeatedly must NOT falsely trigger shakeToLocate
+    fc::MotionEngine clickEngine;
+    t = 5.0;
+    clickEngine.Reset(300.0f, 300.0f, t, dpi);
+    float clickPeak = 1.0f;
+    for (int i = 0; i < 60; ++i) {
+        t += dt;
+        float x = 300.0f + ((i % 4 < 2) ? 18.0f : -18.0f);
+        clickEngine.PushSample(x, 300.0f, t);
+        if (i % 10 == 0) clickEngine.OnMouseButton(true, x, 300.0f, t);
+        if (i % 10 == 3) clickEngine.OnMouseButton(false, x, 300.0f, t);
+        auto snap = clickEngine.Step(t, dpi, cfg, true);
+        if (snap.clickScale > clickPeak) clickPeak = snap.clickScale;
+    }
+    if (clickPeak > 1.25f) {
+        std::printf("FAIL shakeToLocate rapid-click false positive: peakScale=%.2f\n", clickPeak);
+        return false;
+    }
+    std::printf("PASS shakeToLocate ignores rapid-click micro-jitters (peakScale=%.2fx)\n", clickPeak);
+    return true;
+}
+
+bool TestIndependentTrailAndMorphToggles() {
+    const float dpi = 1.0f;
+    const double dt = 1.0 / 120.0;
+
+    // 1. enableTrail = false, enableMorph = true -> morphs cleanly, zero trail emitted
+    {
+        fc::AppConfig cfg{};
+        cfg.enableTrail = false;
+        cfg.enableMorph = true;
+        fc::MotionEngine engine;
+        double t = 1.0;
+        engine.Reset(100.0f, 200.0f, t, dpi);
+        float maxMorph = 0.0f;
+        for (int i = 1; i <= 40; ++i) {
+            t += dt;
+            engine.PushSample(100.0f + i * 18.0f, 200.0f, t);
+            auto snap = engine.Step(t, dpi, cfg, true);
+            if (!snap.trail.empty()) {
+                std::printf("FAIL enableTrail=false still emitted %zu trail nodes\n", snap.trail.size());
+                return false;
+            }
+            if (snap.morph > maxMorph) maxMorph = snap.morph;
+        }
+        if (maxMorph < 0.5f) {
+            std::printf("FAIL enableTrail=false did not morph (maxMorph=%.2f)\n", maxMorph);
+            return false;
+        }
+    }
+
+    // 2. enableTrail = true, enableMorph = false -> trail flows, morph stays 0 and angle stays fixed
+    {
+        fc::AppConfig cfg{};
+        cfg.enableTrail = true;
+        cfg.enableMorph = false;
+        cfg.morphAnimation = fc::MorphAnimStyle::Spin;
+        fc::MotionEngine engine;
+        double t = 1.0;
+        engine.Reset(100.0f, 200.0f, t, dpi);
+        size_t maxTrail = 0;
+        for (int i = 1; i <= 40; ++i) {
+            t += dt;
+            engine.PushSample(100.0f + i * 18.0f, 200.0f, t);
+            auto snap = engine.Step(t, dpi, cfg, true);
+            if (snap.morph != 0.0f || std::abs(snap.arrowAngle - fc::kRestAngleRad) > 1e-5f) {
+                std::printf("FAIL enableMorph=false mutated morph=%.3f angle=%.3f\n", snap.morph, snap.arrowAngle);
+                return false;
+            }
+            if (snap.trail.size() > maxTrail) maxTrail = snap.trail.size();
+        }
+        if (maxTrail < 4) {
+            std::printf("FAIL enableMorph=false did not emit trail (maxTrail=%zu)\n", maxTrail);
+            return false;
+        }
+    }
+
+    std::printf("PASS independent enableTrail & enableMorph toggles\n");
     return true;
 }
 
@@ -220,5 +299,6 @@ int main() {
     }
     ok &= TestClassicRotatingArrow();
     ok &= TestGameStylePresetsAndAutoCustom();
+    ok &= TestIndependentTrailAndMorphToggles();
     return ok ? 0 : 1;
 }

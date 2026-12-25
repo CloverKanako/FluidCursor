@@ -7,8 +7,8 @@
 
 namespace fc {
 
-inline constexpr const wchar_t* kAppVersionW = L"2.0.0";
-inline constexpr const char* kAppVersionA = "2.0.0";
+inline constexpr const wchar_t* kAppVersionW = L"2.1.0";
+inline constexpr const char* kAppVersionA = "2.1.0";
 
 // Standard upper-left pointer rest orientation (-116 deg in screen Y-down coords)
 inline constexpr float kRestAngleRad = -2.0245819f;
@@ -27,7 +27,10 @@ enum class CursorStyle : int {
     Classic    = 1, // Sleek modern pointed arrow with refined short stem
     Osu        = 2, // osu! inspired luminous ring + precision center dot
     Dot        = 3, // Minimalist floating orb that stretches into comet trail
-    PaperPlane = 4  // Minimalist folded origami paper plane dart
+    PaperPlane = 4, // Minimalist folded origami paper plane dart
+    Lightning  = 5, // Electric jagged lightning bolt pointer
+    Native     = 6, // Keep genuine Windows native system pointer + overlay fluid trail
+    CustomSkin = 7  // User-imported .cur / .ani / .png cursor skin + trail & morph
 };
 
 enum class TrailStyle : int {
@@ -84,6 +87,10 @@ struct AppConfig {
 
     // Behavior & performance toggles
     bool hideSystemArrow = true;
+    bool enableTrail = true;          // Render fluid trail behind fast cursor movement
+    bool enableMorph = true;          // Melt cursor into trail during fast movement (false = keep crisp cursor)
+    bool realInvertCursor = false;    // True Windows 1-bit hardware XOR background-inverting cursor
+    bool breathingEffect = false;     // Subtle sinusoidal breathing glow pulse while resting
     bool pauseInFullscreen = true;
     bool clickPulse = true;
     bool directionalRecovery = true;  // CW/CCW curvature-aware bloom & angular settle (in Spin mode)
@@ -94,7 +101,7 @@ struct AppConfig {
     bool excludeFromCapture = false;  // Hide overlay cursor from screenshots / screen capture (WDA_EXCLUDEFROMCAPTURE)
     bool hardwareCursorMode = false;  // Synthesize 32bpp ARGB hardware cursors for physical 0ms pointer latency
     bool autoHardwareCursorInRemote = true; // Automatically enable 0ms hardware cursor mode during Parsec / RDP remote sessions
-    float remoteCursorScale = 0.55f;  // Scale multiplier [0.20..2.50] for all 0ms hardware cursor modes (decoupled from host DPI)
+    float remoteCursorScale = 0.55f;  // Scale multiplier [0.20..2.50] for remote hardware cursor sessions (Parsec/RDP)
     bool enableHotkeys = true;        // Register global hotkeys (disable to avoid colliding with other apps)
     std::string toggleHotkey = "Ctrl+Alt+M";
     std::string settingsHotkey = "Ctrl+Alt+S";
@@ -109,6 +116,9 @@ struct AppConfig {
     std::string customColorHex = "#E3E8F2";
     std::string customAccentHex = "#4B5568";
     std::string customTrailHex = "#A8B2C2";
+
+    // Optional path to user-imported .cur / .ani / .png cursor skin or folder (active when cursorStyle == CustomSkin)
+    std::string customSkinPath = "";
 
     ThemeColors ResolveTheme() const;
     void ApplyPreset(ThemePreset p);

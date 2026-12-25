@@ -12,11 +12,17 @@ A lightweight Windows cursor overlay built with **C++23 and 2D signed distance f
 
 ![FluidCursor Morph & Theme Preview](preview.png)
 
-> 离线预览依次展示 **极简雾白 × Skydive 圆角箭头 × 彗星流光**、**冰蓝清透 × 经典带柄箭头 × 霓虹丝带**、**自定义 HEX 霓虹粉 × osu! 圆环准星 × 光点尾迹**、**墨曜暗灰 × 极简光点** 以及 **流体虹彩涡流** 的速度变形全过程。
+> 离线预览依次展示 **极简雾银 × Skydive 圆角箭头 × 彗星流光**、**冰蓝流光 × 经典带柄箭头 × 霓虹丝带**、**自定义 HEX 霓虹粉 × osu! 圆环准星 × 光点尾迹**、**墨曜高反差 × 极简光点**、**冰蓝流光 × 锐利闪电指针 × 流体虹彩** 以及 **黑白自适应 × 折纸飞机** 的速度变形全过程。
 
 ![FluidCursor Multi-Shape & Custom Style Showcase](shapes_preview.png)
 
 > 第 3 行展示文字竖线（I-Beam）快速移动时平滑收拢融入拖尾，第 4 行展示浏览器和应用中的抓手从张手到握拳的连续形变。
+
+### 设置面板预览 / Settings UI
+
+| 外观预设 / Appearance | 手感微调 / Motion | 引擎与系统 / Engine |
+| :---: | :---: | :---: |
+| ![Appearance Settings](docs/ui_appearance.png) | ![Motion Settings](docs/ui_motion.png) | ![Engine Settings](docs/ui_engine.png) |
 
 ---
 
@@ -31,10 +37,12 @@ A lightweight Windows cursor overlay built with **C++23 and 2D signed distance f
 - **现代 Fluent 设置面板、游戏画质式预设与深度自定义**：
   - **现代 Win11 Fluent 左侧导航面板**：自动适配系统深浅色模式，分为「外观预设 / 手感微调 / 引擎与系统」三页，内置实时 SDF 渲染图形预览卡片（指针与拖尾预览与桌面实际渲染 100% 一致）、自定义现代滑块与胶囊开关。
   - **5 套完整视觉预设 + 自动「自定义」联动**：内置 `冰蓝流光`、`极简雾银`、`霓虹流体`、`墨曜高反差`、`黑白自适应` 5 套完整视觉/手感预设（一键同步配色、指针、拖尾、动画与特效）；修改下方任意视觉或手感参数时自动切入 `自定义` 并完整保留当前配色，像游戏画质设置一样直观透明。
-  - **5 种指针样式**：`skydive`（圆角无柄箭头）、`classic`（经典带柄锐角箭头）、`osu`（osu! 风格圆环准星）、`dot`（极简悬浮光点）、`paperplane`（双色折纸飞机，带中心折痕与 W 型尾翼）。
-  - **37 种系统与应用光标形态 + 0 延迟硬件指针**：完整适配标准箭头、小手、I-Beam、四向缩放、抓手/握拳、浏览器中键滚轮平移、缩放镜、表格与角标等 37 种形态；支持全程 0ms 硬件指针及 Parsec/RDP 远程自动 0 延迟切换。
+  - **8 种指针模式（含原生指针与自定义皮肤）**：`skydive`（圆角无柄箭头）、`classic`（经典带柄锐角箭头）、`osu`（osu! 圆环准星）、`dot`（极简悬浮光点）、`paperplane`（双色折纸飞机）、`lightning`（锐利电光闪电指针）、`native`（保留 Windows 原生系统指针并仅叠加流光拖尾）、`customskin`（支持直接导入 `.cur` / 动态 `.ani` / `.png` 自定义皮肤，并自动识别 Bibata、W11-CC 等光标包同目录全套形态）。
+  - **独立开关拖尾与变形 + 实时硬件反色 + 静止呼吸光效**：支持独立关闭/开启「启用流光拖尾」与「移动变形融合」；内置基于 Windows 1-bit 硬件 XOR 掩码的 **实时硬件反色**（自动随背景逐像素实时反色，带 1px 高对比描边防中灰隐身）；支持柔和的 **静止呼吸光效**。
+  - **37 种系统与应用光标形态 + 0 延迟硬件指针**：完整适配标准箭头、小手、I-Beam、四向缩放、抓手/握拳、浏览器中键滚轮平移、缩放镜、表格与角标等 37 种形态；支持全程 0ms 硬件指针（本机自动匹配显示器原生 DPI）及 Parsec/RDP 远程自动 0 延迟切换。
   - **5 种拖尾风格 + 3 项高速特效**：`comet`（液态彗星流光）、`neon`（霓虹辉光丝带）、`beads`（osu! 光点尾迹）、`minimal`（极细轻盈丝线）、`fluid`（流体虹彩涡流），支持独立开关 **速度分级配色 / 空间斩击 / 火花粒子**。
-  - **晃动鼠标放大定位 + 截图自动隐藏 + 快捷键可开关自定义**：支持 macOS 风格的快速晃动放大定位、一键在截屏/录屏中隐藏指针叠层（`WDA_EXCLUDEFROMCAPTURE`）、关闭或自定义全局快捷键、以及按前景进程名自动暂停的 `disabledProcesses` 黑名单。
+  - **晃动鼠标放大定位 + 截图自动隐藏 + 设置面板可视化修改快捷键**：支持防高频点击误触的晃动放大定位、一键在截屏/录屏中隐藏指针叠层（`WDA_EXCLUDEFROMCAPTURE`）、在设置面板点击直接录制修改全局快捷键、以及按前景进程名自动暂停的 `disabledProcesses` 黑名单。
+  - **多平台与 8 语言支持**：内置简体中文、English、Deutsch、Español、Français、Italiano、Português、Русский 8 种界面语言；仓库同时收录原生 Swift + Metal 的 [macOS 版移植](macos/)。
   - **隐藏系统托盘图标 & 平滑静止自动隐藏**：支持一键隐藏托盘图标与 1 ~ 30 秒无操作渐隐恢复，隐藏期间 0% CPU / 0% GPU。
 - **渲染与性能**
   - **CPU 与 GPU 可以同时工作**。程序将画面划分为 16×16 像素的图块，只绘制指针、拖尾和点击波纹覆盖的部分。火花由 CPU 最后统一合成。
@@ -81,7 +89,12 @@ A lightweight Windows cursor overlay built with **C++23 and 2D signed distance f
 | `cpuRendering` | `true` | CPU 参与图块绘制。和 `gpuAcceleration` 同时开启时协作绘制同一帧。 |
 | `gpuAcceleration` | `true` | 启用 Direct3D 11 计算着色器。旧配置缺少这两项时默认双开，手动将两项均设为 `false` 时保留 CPU 渲染。 |
 | `preset` | `"skydive"` | 快捷视觉预设：`skydive`（冰蓝流光）/ `mist`（极简雾银）/ `fluid`（霓虹流体）/ `obsidian`（墨曜高反差）/ `invert`（黑白自适应）/ `custom`（修改任意视觉或手感参数时自动切入自定义） |
-| `cursorStyle` | `"skydive"` | 指针样式：`skydive`（圆角无柄）/ `classic`（经典带柄）/ `osu`（圆环准星）/ `dot`（悬浮光点）/ `paperplane`（双色折纸飞机） |
+| `cursorStyle` | `"skydive"` | 指针样式：`skydive`（圆角无柄）/ `classic`（经典带柄）/ `osu`（圆环准星）/ `dot`（悬浮光点）/ `paperplane`（折纸飞机）/ `lightning`（闪电指针）/ `native`（原生系统指针）/ `customskin`（自定义皮肤） |
+| `enableTrail` | `true` | 是否渲染高速移动时的流光拖尾（可独立关闭） |
+| `enableMorph` | `true` | 移动时是否将指针融化变形进拖尾（关闭后移动时保持完整光标形态） |
+| `realInvertCursor` | `false` | 启用 Windows 1-bit 硬件 XOR 实时背景反色光标（`invert` 预设默认开启） |
+| `breathingEffect` | `false` | 鼠标静止时呈现柔和的正弦呼吸微光脉动 |
+| `customSkinPath` | `""` | 自定义光标皮肤路径（支持 `.cur` / 动态 `.ani` / `.png` 及同目录光标包自动匹配） |
 | `trailStyle` | `"comet"` | 拖尾风格：`comet`（彗星流光）/ `neon`（霓虹丝带）/ `beads`（osu! 光点）/ `minimal`（极细丝线）/ `fluid`（流体虹彩涡流） |
 | `morphAnimation` | `"grow"` | 变形与恢复动画：`grow`（顺势收展，默认）/ `spin`（经典弧线旋正） |
 | `arrowSize` | `22.0` | 静止指针逻辑尺寸（DIP，自动按各屏幕 DPI 缩放） |
@@ -100,9 +113,9 @@ A lightweight Windows cursor overlay built with **C++23 and 2D signed distance f
 | `physicsMotionBlur` | `false` | 启用物理运动模糊模式（按真实快门曝光窗口与瞬时速度生成不拖沓的物理运动模糊拖尾） |
 | `shakeToLocate` | `false` | 快速晃动鼠标时平滑放大指针便于在大屏/多屏下快速定位 |
 | `excludeFromCapture` | `false` | 开启后通过 `WDA_EXCLUDEFROMCAPTURE` 在截图与录屏软件中自动隐藏自定义指针图层 |
-| `hardwareCursorMode` | `false` | 开启后全程使用定制 32bpp ARGB 硬件指针（物理 0ms 延迟，尺寸由 `remoteCursorScale` / 设置页「硬件指针缩放」独立控制，特效层仅绘制拖尾与点击波纹） |
+| `hardwareCursorMode` | `false` | 开启后全程使用定制 32bpp ARGB（或 1-bit 硬件反色）硬件指针，本机自动按当前屏幕 DPI 1:1 渲染（物理 0ms 延迟，特效层仅绘制拖尾与点击波纹） |
 | `autoHardwareCursorInRemote` | `true` | 检测到 Parsec 或 Windows 远程桌面（RDP）串流时自动切换 0 延迟定制硬件指针，远程跟手且永不丢鼠标 |
-| `remoteCursorScale` | `0.55` | 0 延迟硬件指针独立缩放倍率（`0.20` ~ `2.50`，适用于全程硬件模式与远程自动硬件模式），去耦宿主机高分 DPI 并在设置页提供「硬件指针缩放」实时滑块微调 |
+| `remoteCursorScale` | `0.55` | 远程桌面（Parsec / RDP）硬件指针缩放倍率（`0.20` ~ `2.50`），仅在远程会话中用于抵消客户端二次 DPI 放大 |
 | `enableHotkeys` | `true` | 是否注册全局快捷键（关闭可彻底避免与其他软件快捷键冲突） |
 | `toggleHotkey` | `"Ctrl+Alt+M"` | 暂停 / 恢复特效的全局快捷键（支持 `Ctrl`/`Alt`/`Shift`/`Win` + 字母/数字/`F1`~`F24`） |
 | `settingsHotkey` | `"Ctrl+Alt+S"` | 打开设置面板的全局快捷键 |
@@ -152,10 +165,19 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 
 ```powershell
 Push-Location build
-cl.exe /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN /Fehybrid_tiles.exe ..\tests\hybrid_tiles.cpp ..\src\config.cpp ..\src\motion_engine.cpp ..\src\sdf_rasterizer.cpp ..\src\gpu_tiles.cpp user32.lib
+cl.exe /nologo /std:c++23preview /EHsc /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN /Fehybrid_tiles.exe ..\tests\hybrid_tiles.cpp ..\src\config.cpp ..\src\motion_engine.cpp ..\src\sdf_rasterizer.cpp ..\src\gpu_tiles.cpp user32.lib
 .\hybrid_tiles.exe --require-gpu
 Pop-Location
 ```
+
+---
+
+## Code Signing Policy / 代码签名与安全说明
+
+- Free open-source Windows binaries built via GitHub Actions are published with matching `SHA256SUMS.txt` checksums so anyone can verify build provenance or compile directly from source with `.\build.ps1`.
+- Because FluidCursor registers Raw Input mouse hooks and replaces system cursors via documented Win32 APIs (`RegisterRawInputDevices`, `SetSystemCursor`), unsigned builds may occasionally trigger heuristic warnings in Windows Defender.
+- **Planned Open-Source Code Signing**: Free code signing for official release binaries is intended to be provided by [SignPath.io](https://signpath.io/), with certificates provided by the [SignPath Foundation](https://signpath.org/). Signed releases will only be produced from automated GitHub Actions builds triggered by repository maintainers on verified release tags, with no secret keys stored on developer machines.
+- This project does not collect, transmit, or sell any user telemetry or personal data; the only optional network request is checking `api.github.com/repos/lyfiiu/FluidCursor/releases/latest` when you manually click **Check for updates**.
 
 ## License
 

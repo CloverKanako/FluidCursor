@@ -230,12 +230,14 @@ float SdGrabShape(Vec2 rel, float L, float grip) noexcept {
     return hand * L;
 }
 
-// Precomputed per-frame geometry for SkydiveDart, ClassicArrow & Origami PaperPlane
+// Precomputed per-frame geometry for SkydiveDart, ClassicArrow, Origami PaperPlane & LightningBolt
 struct PrecompDart {
     Vec2 fwd, side;
     Vec2 A, B, C;
     // PaperPlane vertices
     Vec2 ppTip, ppKeel, ppWL, ppIL, ppIR, ppWR;
+    // LightningBolt vertices
+    Vec2 lbTip, lbTail, lbP0, lbP1, lbP2, lbP3, lbP4, lbP5;
     float backX = 0.0f;
     float rCorner = 0.0f;
     float halfW = 0.0f;
@@ -243,6 +245,7 @@ struct PrecompDart {
     bool hasTri = false;
     bool isClassic = false;
     bool isPaperPlane = false;
+    bool isLightning = false;
     // Skydive notch
     float notchVis = 0.0f;
     Vec2 notchCenter{ 0.0f, 0.0f };
@@ -261,9 +264,50 @@ struct PrecompDart {
         d.side = { -sa, ca };
         d.isClassic = (cursorStyle == 1);
         d.isPaperPlane = (cursorStyle == 4);
+        d.isLightning = (cursorStyle == 5);
 
         const float midPulse = std::sin(Saturate(morph) * kPi);
         const float targetHeadR = rHead * (1.0f - 0.12f * midPulse);
+
+        if (d.isLightning) {
+            const float baseTipR = L * 0.016f;
+            float lenScale = 1.0f, wScale = 1.0f, pivotX = 0.0f, asym = 0.0f;
+            if (growMode) {
+                const float grow = 1.0f - Saturate(morph);
+                const float gLen    = std::pow(SmoothStep(0.02f, 0.88f, grow), 0.82f);
+                const float gWing   = std::pow(SmoothStep(0.06f, 0.90f, grow), 0.90f);
+                const float gCorner = SmoothStep(0.04f, 0.68f, grow);
+                d.rCorner = Lerp(targetHeadR, baseTipR, gCorner);
+                lenScale  = gLen;
+                wScale    = gWing;
+                pivotX    = 0.0f;
+                asym      = 0.0f;
+            } else {
+                const float mWing   = SmoothStep(0.06f, 0.80f, morph);
+                const float mLen    = SmoothStep(0.08f, 0.88f, morph);
+                const float mCorner = SmoothStep(0.18f, 0.88f, morph);
+                const float mMerge  = SmoothStep(0.32f, 0.96f, morph);
+                d.rCorner = Lerp(baseTipR, targetHeadR, mCorner);
+                lenScale  = 1.0f - mLen;
+                wScale    = 1.0f - std::pow(mWing, 0.85f);
+                pivotX    = Lerp(-L * 0.44f, 0.0f, mMerge);
+                asym      = std::clamp(curveSpin, -1.0f, 1.0f) * midPulse * 0.14f;
+            }
+            const float tipX  = Lerp(pivotX, -baseTipR, lenScale);
+            const float tailX = Lerp(pivotX, -(L * 1.06f - baseTipR), lenScale);
+            d.lbTip  = { tipX, 0.0f };
+            d.lbTail = { tailX, 0.0f };
+            const float maxW = (L * 0.27f) * wScale;
+            d.hasTri = (maxW > 0.15f && std::abs(tipX - tailX) > 0.15f);
+            d.triBlend = SmoothStep(0.15f, 1.0f, maxW);
+            d.lbP0 = { tipX, 0.0f };
+            d.lbP1 = { Lerp(pivotX, -(L * 0.56f - baseTipR), lenScale),  std::max((L * 0.27f - baseTipR) * wScale * (1.0f + asym), 0.0f) };
+            d.lbP4 = { Lerp(pivotX, -(L * 0.58f - baseTipR), lenScale), -std::max((L * 0.04f) * wScale, 0.0f) };
+            d.lbP2 = { Lerp(pivotX, -(L * 0.46f - baseTipR), lenScale),  std::max((L * 0.04f) * wScale, 0.0f) };
+            d.lbP5 = { Lerp(pivotX, -(L * 0.50f - baseTipR), lenScale), -std::max((L * 0.27f - baseTipR) * wScale * (1.0f - asym), 0.0f) };
+            d.lbP3 = { tailX, (L * 0.02f) * wScale };
+            return d;
+        }
 
         if (d.isPaperPlane) {
             const float baseTipR = L * 0.018f;
@@ -380,6 +424,14 @@ struct PrecompDart {
 
     inline float Eval(Vec2 rel) const noexcept {
         Vec2 pLocal{ Dot(rel, fwd), Dot(rel, side) };
+        if (isLightning) {
+            float dSeg = SdSegment(pLocal, lbTip, lbTail) - rCorner;
+            if (!hasTri) return dSeg;
+            float dTop = SdTriangle(pLocal, lbP0, lbP1, lbP4);
+            float dBot = SdTriangle(pLocal, lbP3, lbP5, lbP2);
+            float dBolt = std::min(dTop, dBot) - rCorner;
+            return (triBlend >= 0.9999f) ? dBolt : Lerp(dSeg, dBolt, triBlend);
+        }
         if (isPaperPlane) {
             float dSeg = SdSegment(pLocal, ppTip, ppKeel) - rCorner;
             if (!hasTri) return dSeg;
@@ -457,6 +509,7 @@ float SdArrowShape(Vec2 rel, float L, float rHead, float ca, float sa, float mor
     case 2:  return SdOsuCursor(rel, L, rHead, morph, growMode);
     case 3:  return SdDotCursor(rel, L, rHead, ca, sa, morph, growMode);
     case 4:  return dart.Eval(rel);
+    case 5:  return dart.Eval(rel);
     default: return dart.Eval(rel);
     }
 }
@@ -1072,12 +1125,13 @@ void SdfRasterizer::RenderToBuffer(
     }
 
     const ThemeColors& theme = ResolveThemeCached(cfg);
+    const float breath = cfg.breathingEffect ? (0.5f + 0.5f * std::sin(snap.timeSec * 2.4f)) : 0.0f;
     const Vec3 arrowFillRGB{ theme.arrowFill.r, theme.arrowFill.g, theme.arrowFill.b };
     const float arrowFillA = theme.arrowFill.a;
     const Vec3 arrowRimRGB{ theme.arrowRim.r, theme.arrowRim.g, theme.arrowRim.b };
-    const float arrowRimA = theme.arrowRim.a;
+    const float arrowRimA = std::clamp(theme.arrowRim.a + (cfg.breathingEffect ? 0.14f * breath : 0.0f), 0.0f, 1.0f);
     const Vec3 arrowShadowRGB{ theme.arrowShadow.r, theme.arrowShadow.g, theme.arrowShadow.b };
-    const float arrowShadowA = theme.arrowShadow.a;
+    const float arrowShadowA = std::clamp(theme.arrowShadow.a + (cfg.breathingEffect ? 0.12f * breath : 0.0f), 0.0f, 1.0f);
     const Vec3 trailCoreRGB{ theme.trailCore.r, theme.trailCore.g, theme.trailCore.b };
     const Vec3 trailEdgeRGB{ theme.trailEdge.r, theme.trailEdge.g, theme.trailEdge.b };
     const float trailEdgeA = theme.trailEdge.a;
@@ -1107,7 +1161,7 @@ void SdfRasterizer::RenderToBuffer(
 
     const float peakOpacity = std::clamp(cfg.trailOpacity * theme.trailAlphaScale, 0.04f, 0.98f);
     const float trailPeakOpacity = Lerp(peakOpacity, 1.0f, 0.82f * heat);
-    const float glowBoost = theme.glowBoost;
+    const float glowBoost = theme.glowBoost + (cfg.breathingEffect ? 0.44f * breath : 0.0f);
 
     const int trailCount = static_cast<int>(std::min(snap.trail.size(), MotionEngine::kMaxShaderTrailPoints));
     const int prevShape = snap.prevShape;
@@ -1366,7 +1420,9 @@ void SdfRasterizer::RenderToBuffer(
             frame.variant = {float(cursorStyle), float(trailStyle), timeSec, heat};
             frame.fill = theme.arrowFill;
             frame.rim = theme.arrowRim;
+            frame.rim.a = arrowRimA;
             frame.shadow = theme.arrowShadow;
+            frame.shadow.a = arrowShadowA;
             frame.core = theme.trailCore;
             frame.edge = theme.trailEdge;
             frame.slash = {slashX, slashY, slashZ, 0};
@@ -1637,6 +1693,10 @@ void SdfRasterizer::RenderToBuffer(
                             const float wingSide = SmoothStep(-0.75f * dpi, 0.75f * dpi, sidePos);
                             const float foldShade = Lerp(0.81f, 1.03f, wingSide);
                             restGradRGB = Saturate(Lerp(restGradRGB, restGradRGB * foldShade, arrowFactor * cursorPresence));
+                        }
+                        if (cursorStyle == 5 && arrowFactor > 0.05f && cursorPresence > 0.02f) {
+                            const float coreHot = SmoothStep(-0.5f * dpi, -2.6f * dpi, dCursor);
+                            restGradRGB = Saturate(Lerp(restGradRGB, Lerp(restGradRGB, Vec3{ 1.0f, 1.0f, 1.0f }, 0.58f), coreHot * arrowFactor * cursorPresence));
                         }
                         const float colorMix = Saturate(cursorCov * cursorPresence);
                         const Vec3 bodyRGB = Lerp(dynamicTrailCore, restGradRGB, colorMix);

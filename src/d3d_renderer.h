@@ -1,6 +1,7 @@
 #pragma once
 
 #include "config.h"
+#include "custom_skin.h"
 #include "motion_engine.h"
 #include "sdf_rasterizer.h"
 
@@ -101,6 +102,7 @@ public:
 
     // Direct access for unit-test benchmarking
     SdfRasterizer& Rasterizer() { return rasterizer_; }
+    bool IsCustomSkinAnimated(CursorShape shape) const { return customSkin_.IsAnimated(shape); }
 
 private:
     static LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -115,6 +117,7 @@ private:
 
     SdfRasterizer rasterizer_;
     GpuTiles gpu_;
+    CustomSkinManager customSkin_;
     std::vector<MonitorDesc> monitors_;
     RECT virtualBounds_{ 0, 0, 1920, 1080 };
 

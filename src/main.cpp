@@ -54,6 +54,7 @@ struct HardwareCursorVisualKey {
     int arrowOpacityPct = 94;
     int glowStrengthPct = 18;
     int scalePct = 100;
+    bool realInvertCursor = false;
     std::string customColorHex;
     std::string customAccentHex;
     std::string customTrailHex;
@@ -66,6 +67,7 @@ struct HardwareCursorVisualKey {
                arrowOpacityPct == o.arrowOpacityPct &&
                glowStrengthPct == o.glowStrengthPct &&
                scalePct == o.scalePct &&
+               realInvertCursor == o.realInvertCursor &&
                customColorHex == o.customColorHex &&
                customAccentHex == o.customAccentHex &&
                customTrailHex == o.customTrailHex;
@@ -82,6 +84,7 @@ HardwareCursorVisualKey MakeHardwareCursorKey(const AppConfig& cfg, float effect
     k.arrowOpacityPct = static_cast<int>(std::lround(cfg.arrowOpacity * 100.0f));
     k.glowStrengthPct = static_cast<int>(std::lround(cfg.glowStrength * 100.0f));
     k.scalePct = static_cast<int>(std::lround(effectiveScale * 100.0f));
+    k.realInvertCursor = cfg.realInvertCursor;
     k.customColorHex = cfg.customColorHex;
     k.customAccentHex = cfg.customAccentHex;
     k.customTrailHex = cfg.customTrailHex;
@@ -306,6 +309,18 @@ public:
 
         running_.store(true, std::memory_order_release);
         renderThread_ = std::thread(&AppController::RenderThreadMain, this);
+
+        // Consume one-shot post-UIAccess-install flag dropped by elevated installer before explorer.exe launch
+        {
+            wchar_t tmpDir[MAX_PATH]{};
+            if (GetTempPathW(MAX_PATH, tmpDir) > 0) {
+                std::wstring flagPath = std::wstring(tmpDir) + L"FluidCursor_open_settings.flag";
+                if (GetFileAttributesW(flagPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                    DeleteFileW(flagPath.c_str());
+                    openSettingsOnStart = true;
+                }
+            }
+        }
 
         if (openSettingsOnStart) {
             OpenSettingsWindow();
@@ -696,20 +711,31 @@ private:
         case CMD_STYLE_CLASSIC:
         case CMD_STYLE_OSU:
         case CMD_STYLE_DOT:
-        case CMD_STYLE_PAPERPLANE: {
+        case CMD_STYLE_PAPERPLANE:
+        case CMD_STYLE_LIGHTNING:
+        case CMD_STYLE_NATIVE:
+        case CMD_STYLE_CUSTOMSKIN: {
             CursorStyle nextStyle = CursorStyle::Skydive;
             if (cmd == CMD_STYLE_CLASSIC) nextStyle = CursorStyle::Classic;
             else if (cmd == CMD_STYLE_OSU) nextStyle = CursorStyle::Osu;
             else if (cmd == CMD_STYLE_DOT) nextStyle = CursorStyle::Dot;
             else if (cmd == CMD_STYLE_PAPERPLANE) nextStyle = CursorStyle::PaperPlane;
+            else if (cmd == CMD_STYLE_LIGHTNING) nextStyle = CursorStyle::Lightning;
+            else if (cmd == CMD_STYLE_NATIVE) nextStyle = CursorStyle::Native;
+            else if (cmd == CMD_STYLE_CUSTOMSKIN) nextStyle = CursorStyle::CustomSkin;
+            bool needSkinSetup = false;
             {
                 std::lock_guard<std::mutex> lk(configMutex_);
                 configMgr_->SetCursorStyle(nextStyle);
                 cfgForTray = configMgr_->Get();
+                needSkinSetup = (nextStyle == CursorStyle::CustomSkin && cfgForTray.customSkinPath.empty());
             }
             needTraySync = true;
             configDirty_.store(true, std::memory_order_release);
             SetEvent(wakeEvent_);
+            if (needSkinSetup) {
+                OpenSettingsWindow();
+            }
             break;
         }
         case CMD_TRAIL_COMET:
@@ -774,6 +800,45 @@ private:
             {
                 std::lock_guard<std::mutex> lk(configMutex_);
                 configMgr_->Mutable().autoHardwareCursorInRemote = !configMgr_->Get().autoHardwareCursorInRemote;
+                configMgr_->Save();
+            }
+            configDirty_.store(true, std::memory_order_release);
+            SetEvent(wakeEvent_);
+            break;
+        case CMD_TOGGLE_ENABLE_TRAIL:
+            {
+                std::lock_guard<std::mutex> lk(configMutex_);
+                configMgr_->Mutable().enableTrail = !configMgr_->Get().enableTrail;
+                configMgr_->Save();
+            }
+            configDirty_.store(true, std::memory_order_release);
+            SetEvent(wakeEvent_);
+            break;
+        case CMD_TOGGLE_ENABLE_MORPH:
+            {
+                std::lock_guard<std::mutex> lk(configMutex_);
+                configMgr_->Mutable().enableMorph = !configMgr_->Get().enableMorph;
+                configMgr_->Save();
+            }
+            configDirty_.store(true, std::memory_order_release);
+            SetEvent(wakeEvent_);
+            break;
+        case CMD_TOGGLE_REAL_INVERT:
+            {
+                std::lock_guard<std::mutex> lk(configMutex_);
+                configMgr_->Mutable().realInvertCursor = !configMgr_->Get().realInvertCursor;
+                configMgr_->Mutable().SyncPresetFromValues();
+                configMgr_->Save();
+                cfgForTray = configMgr_->Get();
+            }
+            needTraySync = true;
+            configDirty_.store(true, std::memory_order_release);
+            SetEvent(wakeEvent_);
+            break;
+        case CMD_TOGGLE_BREATHING:
+            {
+                std::lock_guard<std::mutex> lk(configMutex_);
+                configMgr_->Mutable().breathingEffect = !configMgr_->Get().breathingEffect;
                 configMgr_->Save();
             }
             configDirty_.store(true, std::memory_order_release);
@@ -1263,17 +1328,21 @@ private:
                 userEnabled_.load(std::memory_order_acquire) &&
                 !menuOpen_.load(std::memory_order_acquire);
 
-            const bool inRemoteSession =
-                !activeCfg.hardwareCursorMode &&
-                activeCfg.autoHardwareCursorInRemote &&
-                cursorGuard.IsRemoteSessionActive(tickMs);
-            const bool preferHardware = activeCfg.hardwareCursorMode || inRemoteSession;
+            const bool inRemoteSession = cursorGuard.IsRemoteSessionActive(tickMs);
+            const bool wantAutoRemote = activeCfg.autoHardwareCursorInRemote && inRemoteSession;
+            const bool wantHideCursors = activeCfg.hideSystemArrow && (activeCfg.cursorStyle != CursorStyle::Native);
+            const bool preferHardware =
+                (activeCfg.hardwareCursorMode || wantAutoRemote || activeCfg.realInvertCursor) &&
+                (activeCfg.cursorStyle != CursorStyle::Native) &&
+                (activeCfg.cursorStyle != CursorStyle::CustomSkin);
 
-            if (effectiveEnabled && desktopAccessible && activeCfg.hideSystemArrow && preferHardware) {
-                // Unified hardware cursor scale: applies to BOTH manual 0ms hardware cursor mode and auto remote
-                // mode so enabling "全程 0 延迟硬件指针" never jumps to oversized host DPI (e.g. 1.75x on 4K/ToDesk/Parsec),
-                // and the live "硬件指针缩放" slider always resizes immediately in every hardware-cursor session.
-                const float effectiveScale = activeCfg.remoteCursorScale;
+            if (effectiveEnabled && desktopAccessible && wantHideCursors && preferHardware) {
+                // On local desktops, match the monitor's exact DPI so enabling 0ms hardware cursor
+                // keeps the pointer the exact same size as software mode; in Parsec/RDP remote sessions,
+                // apply remoteCursorScale to counteract client-side double-DPI scaling.
+                const float effectiveScale = inRemoteSession
+                    ? activeCfg.remoteCursorScale
+                    : renderer.GetDpiScaleAt(curPt);
                 const HardwareCursorVisualKey desiredKey = MakeHardwareCursorKey(activeCfg, effectiveScale);
                 const bool needInitial = !hasBuiltHwKey || !cursorGuard.HasCustomHardwareCursors();
                 const bool immediateTrigger = needInitial || !prevPreferHardware;
@@ -1313,7 +1382,7 @@ private:
 
             CursorGuardState guard = cursorGuard.Update(
                 effectiveEnabled,
-                activeCfg.hideSystemArrow,
+                wantHideCursors,
                 activeCfg.pauseInFullscreen,
                 desktopAccessible,
                 curPt,
@@ -1436,6 +1505,14 @@ private:
             float dpiScale = renderer.GetDpiScaleAt(curPt);
             motion.StepInto(nowSec, dpiScale, activeCfg, showCursorShape, guard.shape, frameSnap);
 
+            const bool animatedSkin =
+                showCursorShape &&
+                (activeCfg.cursorStyle == CursorStyle::CustomSkin) &&
+                renderer.IsCustomSkinAnimated(guard.shape);
+            if (animatedSkin) {
+                frameSnap.isIdle = false;
+            }
+
             if (!frameSnap.isIdle || needFinalStaticFrame) {
                 idleSinceMs = 0;
                 idleTrimmed = false;
@@ -1449,12 +1526,24 @@ private:
                     if (!submitted) {
                         WaitBoundedSec(frameTimer, 0.002);
                     } else {
-                        const double intervalSec = 1.0 / static_cast<double>(std::max(renderer.GetRefreshHzAt(curPt), 30.0f));
-                        const double waitSec = ComputeVBlankWaitSec(intervalSec);
-                        if (waitSec > 0.0003) {
-                            WaitBoundedSec(frameTimer, waitSec);
+                        const bool onlySlowRestAnim =
+                            (activeCfg.breathingEffect || animatedSkin) &&
+                            frameSnap.trail.empty() &&
+                            frameSnap.sparks.empty() &&
+                            frameSnap.morph <= 0.001f &&
+                            frameSnap.clickPulse <= 0.001f &&
+                            frameSnap.shapeBlend >= 0.999f &&
+                            !IsAnimatedCursorShape(guard.shape);
+                        if (onlySlowRestAnim) {
+                            WaitBoundedSec(frameTimer, 0.032);
                         } else {
-                            DrainThreadMessages();
+                            const double intervalSec = 1.0 / static_cast<double>(std::max(renderer.GetRefreshHzAt(curPt), 30.0f));
+                            const double waitSec = ComputeVBlankWaitSec(intervalSec);
+                            if (waitSec > 0.0003) {
+                                WaitBoundedSec(frameTimer, waitSec);
+                            } else {
+                                DrainThreadMessages();
+                            }
                         }
                     }
                 }

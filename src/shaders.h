@@ -490,6 +490,68 @@ float sdPaperPlane(float2 rel, float L, float rHead, float angle, float morph, f
     return dBody;
 }
 
+// 0f: Sharp electric zig-zag lightning bolt pointer (2-triangle exact analytical SDF, tip hotspot at origin)
+float sdLightningBolt(float2 rel, float L, float rHead, float angle, float morph, float curveSpin, bool growMode)
+{
+    float ca = cos(angle);
+    float sa = sin(angle);
+    float2 fwd = float2(ca, sa);
+    float2 side = float2(-sa, ca);
+    float2 pLocal = float2(dot(rel, fwd), dot(rel, side));
+
+    float baseTipR = L * 0.016;
+    float midPulse = sin(saturate(morph) * PI);
+    float targetHeadR = rHead * (1.0 - 0.12 * midPulse);
+
+    float rCorner, lenScale, wScale, pivotX, asym;
+    if (growMode)
+    {
+        float grow = 1.0 - saturate(morph);
+        float gLen    = pow(smoothstep(0.02, 0.88, grow), 0.82);
+        float gWing   = pow(smoothstep(0.06, 0.90, grow), 0.90);
+        float gCorner = smoothstep(0.04, 0.68, grow);
+        rCorner  = lerp(targetHeadR, baseTipR, gCorner);
+        lenScale = gLen;
+        wScale   = gWing;
+        pivotX   = 0.0;
+        asym     = 0.0;
+    }
+    else
+    {
+        float mWing   = smoothstep(0.06, 0.80, morph);
+        float mLen    = smoothstep(0.08, 0.88, morph);
+        float mCorner = smoothstep(0.18, 0.88, morph);
+        float mMerge  = smoothstep(0.32, 0.96, morph);
+        rCorner  = lerp(baseTipR, targetHeadR, mCorner);
+        lenScale = 1.0 - mLen;
+        wScale   = 1.0 - pow(mWing, 0.85);
+        pivotX   = lerp(-L * 0.44, 0.0, mMerge);
+        asym     = clamp(curveSpin, -1.0, 1.0) * midPulse * 0.14;
+    }
+
+    float tipX  = lerp(pivotX, -baseTipR, lenScale);
+    float tailX = lerp(pivotX, -(L * 1.06 - baseTipR), lenScale);
+    float dSeg  = sdSegment(pLocal, float2(tipX, 0.0), float2(tailX, 0.0)) - rCorner;
+
+    float maxW = (L * 0.27) * wScale;
+    float dBody = dSeg;
+    if (maxW > 0.15 && abs(tipX - tailX) > 0.15)
+    {
+        float2 p0 = float2(tipX, 0.0);
+        float2 p1 = float2(lerp(pivotX, -(L * 0.56 - baseTipR), lenScale),  max((L * 0.27 - baseTipR) * wScale * (1.0 + asym), 0.0));
+        float2 p4 = float2(lerp(pivotX, -(L * 0.58 - baseTipR), lenScale), -max((L * 0.04) * wScale, 0.0));
+        float2 p2 = float2(lerp(pivotX, -(L * 0.46 - baseTipR), lenScale),  max((L * 0.04) * wScale, 0.0));
+        float2 p5 = float2(lerp(pivotX, -(L * 0.50 - baseTipR), lenScale), -max((L * 0.27 - baseTipR) * wScale * (1.0 - asym), 0.0));
+        float2 p3 = float2(tailX, (L * 0.02) * wScale);
+
+        float dTop = sdTriangle(pLocal, p0, p1, p4);
+        float dBot = sdTriangle(pLocal, p3, p5, p2);
+        float dBolt = min(dTop, dBot) - rCorner;
+        dBody = lerp(dSeg, dBolt, smoothstep(0.15, 1.0, maxW));
+    }
+    return dBody;
+}
+
 float sdArrowShape(float2 rel, float L, float rHead, float angle, float morph, float curveSpin, int cursorStyle, bool growMode)
 {
     [branch]
@@ -499,6 +561,7 @@ float sdArrowShape(float2 rel, float L, float rHead, float angle, float morph, f
     case 2:  return sdOsuCursor(rel, L, rHead, morph, growMode);
     case 3:  return sdDotCursor(rel, L, rHead, angle, morph, growMode);
     case 4:  return sdPaperPlane(rel, L, rHead, angle, morph, curveSpin, growMode);
+    case 5:  return sdLightningBolt(rel, L, rHead, angle, morph, curveSpin, growMode);
     default: return sdSkydiveDart(rel, L, rHead, angle, morph, curveSpin, growMode);
     }
 }
@@ -1579,6 +1642,12 @@ inline constexpr const char* kFluidCursorHLSL_Part4 = R"HLSL(
         float wingSide = smoothstep(-0.75 * dpi, 0.75 * dpi, sidePos);
         float foldShade = lerp(0.81, 1.03, wingSide);
         restGradRGB = saturate(lerp(restGradRGB, restGradRGB * foldShade, arrowFactor * cursorPresence));
+    }
+    // Electric inner white-hot core highlight for Lightning bolt cursor style
+    if (cursorStyle == 5 && arrowFactor > 0.05 && cursorPresence > 0.02)
+    {
+        float coreHot = smoothstep(-0.5 * dpi, -2.6 * dpi, dCursor);
+        restGradRGB = saturate(lerp(restGradRGB, lerp(restGradRGB, float3(1.0, 1.0, 1.0), 0.58), coreHot * arrowFactor * cursorPresence));
     }
     float colorMix = saturate(cursorCov * cursorPresence);
     float3 bodyRGB = lerp(dynamicTrailCore, restGradRGB, colorMix);

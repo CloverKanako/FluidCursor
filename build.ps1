@@ -21,8 +21,9 @@ if (-not (Test-Path $vcvars)) {
     throw "vcvars64.bat not found at $vcvars"
 }
 
-# Compile built-in catalogs as read-only resources, so the single executable
-# retains translations even without a locales directory.
+# Compile app icon and built-in catalogs as read-only resources, so the single executable
+# has a crisp multi-res Explorer/tray icon and retains translations without a locales directory.
+$rcLines = @('101 ICON "assets\\FluidCursor.ico"')
 $localeResources = Get-ChildItem (Join-Path $ProjectRoot "locales") -File -Filter "*.json" |
     Sort-Object Name | ForEach-Object {
         if ($_.BaseName -notmatch '^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$' -or $_.BaseName.Length -gt 35) {
@@ -30,12 +31,13 @@ $localeResources = Get-ChildItem (Join-Path $ProjectRoot "locales") -File -Filte
         }
         'LOCALE_{0} FC_LOCALE "locales\\{1}"' -f $_.BaseName.Replace("-", "_"), $_.Name
     }
-$localeResources | Set-Content -Path (Join-Path $BuildDir "locales.rc") -Encoding ASCII
+($rcLines + $localeResources) | Set-Content -Path (Join-Path $BuildDir "locales.rc") -Encoding ASCII
 
 $sources = @(
     "src\main.cpp",
     "src\config.cpp",
     "src\cursor_guard.cpp",
+    "src\custom_skin.cpp",
     "src\motion_engine.cpp",
     "src\sdf_rasterizer.cpp",
     "src\gpu_tiles.cpp",

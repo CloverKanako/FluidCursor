@@ -1,6 +1,7 @@
 #pragma once
 
 #include "config.h"
+#include "custom_skin.h"
 #include "sdf_rasterizer.h"
 
 #include <Windows.h>
@@ -63,6 +64,7 @@ private:
         ToggleSwitch,
         Slider,
         EngineCard,
+        HotkeyPill,
         ActionButton
     };
 
@@ -90,6 +92,8 @@ private:
     void UpdateSliderFromX(int sliderId, int mouseX, bool saveToDisk);
     void NudgeSlider(int sliderId, int stepDelta);
     void PickColor(int swatchIdx);
+    bool PickCustomSkinFile();
+    bool HandleHotkeyCaptureKey(WPARAM vk);
     void NotifyConfigChanged(bool saveToDisk, bool syncPreset);
     void UpdateHover(int x, int y);
     void SetTooltipText(const std::wstring& text, const RECT& area);
@@ -109,6 +113,7 @@ private:
     int hoverIndex_ = -1;
     int activeSliderId_ = -1;
     int pressedIndex_ = -1;
+    int capturingHotkeyId_ = -1; // -1 = none, 0 = toggleHotkey, 1 = settingsHotkey
     bool trackingMouse_ = false;
     std::wstring lastTooltipText_;
 
@@ -123,7 +128,9 @@ private:
 
     // Live SDF-rendered preview bitmaps (guaranteed 100% pixel-identical to screen cursor & trail)
     SdfRasterizer previewRast_;
-    std::array<std::unique_ptr<Gdiplus::Bitmap>, 5> cursorPreviews_;
+    CustomSkinManager previewSkin_;
+    std::array<std::unique_ptr<Gdiplus::Bitmap>, 6> cursorPreviews_;
+    std::unique_ptr<Gdiplus::Bitmap> customSkinPreview_;
     std::array<std::unique_ptr<Gdiplus::Bitmap>, 5> trailPreviews_;
     std::string previewCacheKey_;
 };
