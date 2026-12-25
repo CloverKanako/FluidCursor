@@ -266,6 +266,9 @@ struct PanFeatures {
     uint64_t silhouette = 0;
     uint64_t dark = 0;
     int aspect = 0;
+    bool inverted = false;
+    uint64_t inverseKey = 0;
+    uint64_t normalKey = 0;
 };
 
 PanFeatures ReadPanFeatures(HCURSOR cursor) {
@@ -305,13 +308,26 @@ PanFeatures ReadPanFeatures(HCURSOR cursor) {
             auto lum = [](DWORD p) {
                 return (int(p & 255) + 2 * int((p >> 8) & 255) + int((p >> 16) & 255)) / 4;
             };
+            // Monochrome AND/XOR cursors can invert the background: white over
+            // black and black over white. The normal silhouette detector must
+            // not interpret those as ordinary opaque pixels. Only accept a
+            // cursor made entirely of transparent and inverting pixels here.
+            bool pureInverse = monochrome;
+            bool hasInverse = false;
+            for (int i = 0; i < w * h && pureInverse; ++i) {
+                const int bk = lum(pixels[i]);
+                const int wh = lum(pixels[i + w * h]);
+                if (bk == 255 && wh == 0) hasInverse = true;
+                else if (bk != 0 || wh != 255) pureInverse = false;
+            }
+            pureInverse = pureInverse && hasInverse;
             int left = w, top = h, right = -1, bottom = -1;
             for (int i = 0; i < w * h; ++i) {
                 const int bk = lum(pixels[i]);
                 const int wh = lum(pixels[i + w * h]);
                 const int tr = wh - bk;
-                if (tr > 127 || tr < 0) { pixels[i] = 0; continue; }
-                pixels[i] = (bk + wh >= 255) ? 2 : 1; // 1=dark, 2=light
+                if (tr > 127 || (tr < 0 && !pureInverse)) { pixels[i] = 0; continue; }
+                pixels[i] = pureInverse ? 1 : (bk + wh >= 255) ? 2 : 1; // 1=dark, 2=light
                 left = std::min(left, i % w);
                 right = std::max(right, i % w);
                 top = std::min(top, i / w);
@@ -319,12 +335,15 @@ PanFeatures ReadPanFeatures(HCURSOR cursor) {
             }
             const int cw = right - left + 1;
             const int ch = bottom - top + 1;
-            if (cw >= 5 && ch >= 5) {
+            if ((cw >= 5 && ch >= 5) || (pureInverse && cw >= 2 && ch >= 2)) {
+                out.inverted = pureInverse;
                 int cTot[64]{}, cDark[64]{};
+                if (!pureInverse) out.normalKey = 14695981039346656037ULL;
                 for (int y = 0; y < 32; ++y) {
                     const int row = (top + (2 * y + 1) * ch / 64) * w + left;
                     for (int x = 0; x < 32; ++x) {
                         const DWORD p = pixels[row + (2 * x + 1) * cw / 64];
+                        if (!pureInverse) out.normalKey = (out.normalKey ^ p) * 1099511628211ULL;
                         if (!p) continue;
                         const int cell = (y / 4) * 8 + x / 4;
                         ++cTot[cell];
@@ -336,6 +355,17 @@ PanFeatures ReadPanFeatures(HCURSOR cursor) {
                     if (cDark[i] >= 3) out.dark |= 1ULL << i;
                 }
                 out.aspect = 100 * cw / ch;
+                if (pureInverse) {
+                    // Exact fingerprint of the normalized 16x16 inverse mask.
+                    // Independent of resource IDs and transparent padding.
+                    out.inverseKey = 14695981039346656037ULL;
+                    for (int y = 0; y < 16; ++y) {
+                        for (int x = 0; x < 16; ++x) {
+                            const DWORD px = pixels[(top + (2*y+1)*ch/32)*w + left + (2*x+1)*cw/32];
+                            out.inverseKey = (out.inverseKey ^ (px ? 1ULL : 0ULL)) * 1099511628211ULL;
+                        }
+                    }
+                }
             }
         }
     }
@@ -345,10 +375,147 @@ PanFeatures ReadPanFeatures(HCURSOR cursor) {
     return out;
 }
 
+// Exact normalized 32x32 black/light/transparent fingerprints from
+// Windows comctl32, OLE drag/drop, IEFrame and WebView2 cursor resources.
+// Resampling variants are deliberately enumerated instead of widening fuzzy
+// tolerances: unrelated application cursors retain their original appearance.
+CursorShape MatchKnownNormalCursor(const PanFeatures& f) {
+    static constexpr uint64_t arrow[] = {
+        0x091a6cb7be341568ULL, 0x20b9f84f89d3f398ULL, 0x2f84eefe4ad19173ULL,
+        0x3c02ce86e1e615a4ULL, 0x3cfec340404a25bfULL, 0x5524ecb1de32d9caULL,
+        0x609932cfccdb29e6ULL, 0x7b950f81f2b135eaULL, 0x9b6fe5fd7d9d1dd1ULL,
+        0xc2587f639e6b76b4ULL, 0xc6335fc7d9b5af35ULL, 0xd5c3737bd11500eeULL,
+        0xdc9438758e46051dULL, 0xfd03eb77e0c677f4ULL,
+    };
+    if (f.aspect >= 48 && f.aspect <= 55)
+        for (auto key : arrow) if (f.normalKey == key) return CursorShape::Arrow;
+    static constexpr uint64_t cross[] = {
+        0x15698a1203f38a65ULL, 0x7472c611c349067dULL, 0x7d7662d222b253f2ULL,
+        0xa7f6e693a44d52ebULL, 0xde537221287e609dULL, 0xfdea975af683da05ULL,
+    };
+    if (f.aspect >= 98 && f.aspect <= 102)
+        for (auto key : cross) if (f.normalKey == key) return CursorShape::Cross;
+    static constexpr uint64_t blocked[] = {
+        0x01556dd22cd006ddULL, 0x07b1031c44b16e25ULL, 0x0d1cf316decb062dULL,
+        0x158456b6c8c3c05dULL, 0x17069db63b3bfc2dULL, 0x1ca32047e7a211dcULL,
+        0x20d13e0fed466d76ULL, 0x2a8eeab36d40b4dbULL, 0x397fdb2ba1a578fdULL,
+        0x4d44355fc3bc1130ULL, 0x5ebccbdbde073304ULL, 0x6f882575acd601fdULL,
+        0x796ddd42d42fff51ULL, 0x7a7726ce0c32bbe9ULL, 0x7f3cd8544a9794edULL,
+        0x890b5fb81679014dULL, 0x8b25e11df34085edULL, 0x8df507c69050a62dULL,
+        0x93dde243da6e4acdULL, 0x98d5269961943c09ULL, 0x9aa323af4f707f0fULL,
+        0xaa274f528d17e719ULL, 0xb49c80100e6e1f47ULL, 0xd55354d3a006b3bdULL,
+        0xe3d5819a09aa715dULL,
+    };
+    if (f.aspect >= 98 && f.aspect <= 135)
+        for (auto key : blocked) if (f.normalKey == key) return CursorShape::No;
+    static constexpr uint64_t zoomIn[] = {
+        0x01ed516860de0544ULL, 0x03fb945a2cfb2dddULL, 0x1af47616d67afaecULL,
+        0x1fe7e4e041d4be31ULL, 0x2139eac84f78cf88ULL, 0x300e7cf256844a08ULL,
+        0x3f78cad0df2025eeULL, 0x42a8ed8027d9c8b8ULL, 0x44bdc3a6fdbb8b10ULL,
+        0x4e31fb02747b49c9ULL, 0x5f59407bbf5834d8ULL, 0x62d737b24b29b8ebULL,
+        0x86d6c2c85f1cb328ULL, 0x96307aa5c5b6c349ULL, 0xca2bc985841c05faULL,
+        0xd1d120bbf0d87826ULL, 0xe6c38531386bd8d7ULL, 0xedb53cc4722ce765ULL,
+        0xf3d6e1bce34b0525ULL, 0xf4a56d9e36084d5dULL, 0xf613c9105f2a0c5aULL,
+    };
+    if (f.aspect >= 84 && f.aspect <= 92)
+        for (auto key : zoomIn) if (f.normalKey == key) return CursorShape::ZoomIn;
+    static constexpr uint64_t zoomOut[] = {
+        0x035c62637746172cULL, 0x0b907ddabe1ee9adULL, 0x1316f927af6629daULL,
+        0x14100a8792d25420ULL, 0x47b4bde220316801ULL, 0x49136ed020217aa7ULL,
+        0x4f5c5d592177a9bfULL, 0x5248fda3a79033f8ULL, 0x67e90303b109de5bULL,
+        0x7b6e12349de32c0fULL, 0x7dcb8e6103940f16ULL, 0xaa0062616d1a128aULL,
+        0xace13e56644f0bfdULL, 0xafb60bc55a7b88caULL, 0xc6e0b45c26b4f407ULL,
+        0xcd5d4b3bdad25a47ULL, 0xe29d0d829698a743ULL, 0xe615e13b7bfd3e8eULL,
+        0xe79e2797b6a26496ULL, 0xea000cb585cbe628ULL, 0xfecdff80300dced4ULL,
+    };
+    if (f.aspect >= 84 && f.aspect <= 92)
+        for (auto key : zoomOut) if (f.normalKey == key) return CursorShape::ZoomOut;
+    static constexpr uint64_t copy[] = {
+        0x155eb8468b6589d0ULL, 0x174972d69c3b0887ULL, 0x1a2b2548d3188e96ULL,
+        0x1a7c48fe80813f13ULL, 0x1c46d152b4c9f069ULL, 0x2a2cb66838e0523bULL,
+        0x2c880583578620c7ULL, 0x310fe064dba8f456ULL, 0x33307849d113ce5eULL,
+        0x3869692ab0dd0924ULL, 0x45d7adb189cc5eacULL, 0x4ac51e7a0257e6b9ULL,
+        0x56e25fd06954e45eULL, 0x5b36885085669b02ULL, 0x5fab99a75dae0e78ULL,
+        0x61341dfa12c3610bULL, 0x65d097b8985b29d3ULL, 0x695589c597ba8c8aULL,
+        0x6a44d54ac478e1edULL, 0x7d078afa73e18e1dULL, 0x7fc28563b116a980ULL,
+        0x8692154e93d7d95aULL, 0x95642fc1737ad90eULL, 0x956bc49117a5c43fULL,
+        0x9595215f57e9e6acULL, 0x987b92f3b347a19aULL, 0x998fd35cd715cb1eULL,
+        0xa69734769f24fbdaULL, 0xae376c7c4b0e09e9ULL, 0xb1566f0ee39f656eULL,
+        0xb61665b93cd0372fULL, 0xb94068069f08c75dULL, 0xbb0ca2c7503fffa7ULL,
+        0xbbf0be09a0583272ULL, 0xc20b8339cad026e2ULL, 0xc61cc6429aadf456ULL,
+        0xcde3b4e7bfac7f29ULL, 0xd1b454de82e2e845ULL, 0xd44d984b8c4d0d2dULL,
+        0xdf7f42b57fe8f70aULL, 0xdf941a69f9146c40ULL, 0xe479a6f73dbda665ULL,
+    };
+    if (f.aspect >= 60 && f.aspect <= 70)
+        for (auto key : copy) if (f.normalKey == key) return CursorShape::Copy;
+    static constexpr uint64_t alias[] = {
+        0x00e3fa73cdca3ce3ULL, 0x1ab3719c603e4ce3ULL, 0x244b4275cdfa0085ULL,
+        0x2a81090fe73e1094ULL, 0x3116a60ea2e4beb5ULL, 0x3479dcb112531056ULL,
+        0x40ed6cd085a89179ULL, 0x4f8fbbb41478e1afULL, 0x68ae8f7e9433eb96ULL,
+        0x71fbd6da10c47245ULL, 0x81d955621e6856dcULL, 0x858ab6ed462dbd79ULL,
+        0x8a5bb3a766442827ULL, 0x8f52358e9fdf3374ULL, 0x9177d7a28d6c70aaULL,
+        0x94ab33c0d75f050cULL, 0x9d9949baf4e7f646ULL, 0xa03658895669e99eULL,
+        0xa13a153e8dfa2814ULL, 0xa289bf03e5b621fcULL, 0xa6f1acad727fb7bcULL,
+        0xacdd65896a2a81e0ULL, 0xaf0a08f2d018151aULL, 0xb1ce17e0cc9f3a8bULL,
+        0xb3d48de738f759dbULL, 0xbbea1a39fb64ca30ULL, 0xbff5cfcf48bbc3aaULL,
+        0xc5bfc0ab661db892ULL, 0xd185fb15f3b34ef6ULL, 0xd3307293b9953c93ULL,
+        0xdeaaacefa051fbdeULL, 0xdfd7d207366784f6ULL, 0xe13f216729f85571ULL,
+        0xfb3fc25c8e8b9dc7ULL,
+    };
+    if (f.aspect >= 60 && f.aspect <= 70)
+        for (auto key : alias) if (f.normalKey == key) return CursorShape::Alias;
+    return CursorShape::Count;
+}
+
 // Recognizes middle-click autoscroll / pan cursors from Chromium (Chrome/Edge/Electron/VS Code)
 // and native Windows comctl32 without misclassifying system cursors, brushes, or grab hands.
 CursorShape MatchPanCursor(HCURSOR cursor) {
     const PanFeatures f = ReadPanFeatures(cursor);
+    if (f.inverted) {
+        // Chromium col_resize.cur, row_resize.cur and vertical_text.cur, as
+        // rendered by Win32 at common cursor sizes (24..256 px). Match exact
+        // normalized masks + aspect ranges; unknown XOR cursors fail open.
+        static constexpr uint64_t column[] = {
+            0x00476fa90358de4dULL, 0x1701a84ee312d625ULL, 0x22118e75380a689dULL,
+            0x2f489a0443446477ULL, 0x4cfbc6c5b06e1025ULL, 0x928bb9466f2f21f1ULL,
+            0xa4751877510e9739ULL, 0xb1517e50640da9b7ULL, 0xb8823c9ed61ccc42ULL,
+            0xbd480822e3b01fbdULL, 0xf1f0bb5c0387cf89ULL, 0xfa5bfc2308ae8f01ULL,
+            0xfabb9f1520e5f515ULL
+        };
+        static constexpr uint64_t row[] = {
+            0x09b6f1acf5ca82b9ULL, 0x0a53d67711ada820ULL, 0x0d0c8bd1a09b3829ULL,
+            0x15bd936ce1bf7adfULL, 0x1706d2f8ba880345ULL, 0x40a10594e94f8431ULL,
+            0x78affc3e20618385ULL, 0xa2f7852d1e3bda9dULL, 0xb1f4ebaad618ac8bULL,
+            0xb702c24e8e1ca819ULL, 0xc61731bc65ee1d55ULL, 0xe6a1a1380321d9c7ULL,
+            0xf597f7097f4f0e67ULL
+        };
+        static constexpr uint64_t verticalText[] = {
+            0x6c55f6e3e5713625ULL, 0x8117fbd8742fed25ULL, 0x89135ebb23c24205ULL,
+            0xa793b7bc7dfeccefULL, 0xf41e0868ecb12e25ULL
+        };
+        if (f.aspect >= 115 && f.aspect <= 135)
+            for (auto key : column) if (f.inverseKey == key) return CursorShape::ColResize;
+        if (f.aspect >= 75 && f.aspect <= 90)
+            for (auto key : row) if (f.inverseKey == key) return CursorShape::RowResize;
+        if (f.aspect >= 230 && f.aspect <= 290)
+            for (auto key : verticalText) if (f.inverseKey == key) return CursorShape::VertText;
+        return CursorShape::Count;
+    }
+    // WebView2 selection-box and text-selection glyphs are NOT vertical
+    // text cursors. Until their own shapes exist, leave them native.
+    static constexpr uint64_t unsupportedSelection[] = {
+        0x11ec8b7730baf4d6ULL, 0x1997722847f27de9ULL, 0x1d1ced5c51dff13dULL,
+        0x33c2536e1e7a9ca1ULL, 0x3e7b5cbd64a9743dULL, 0x42b8131334cce6ebULL,
+        0x5412fa9a6592b4b1ULL, 0x543b26ad2f7b2859ULL, 0x6b5826214e37fd09ULL,
+        0x6ed7936ec6367670ULL, 0x7296f9d1a42e1571ULL, 0x7511fa485f0e72cdULL,
+        0x9354f6bd6391dd49ULL, 0x94747431b2c89f23ULL, 0x9d423e019ebd40d5ULL,
+        0xa631881999c2d4e5ULL, 0xb1c82d798f94a611ULL, 0xc10d908ae23f7e91ULL,
+        0xd0e1abf2b734fc49ULL,
+    };
+    for (auto key : unsupportedSelection)
+        if (f.normalKey == key) return CursorShape::Count;
+    const auto exact = MatchKnownNormalCursor(f);
+    if (exact != CursorShape::Count) return exact;
     if (!f.aspect || !f.silhouette || !f.dark) return CursorShape::Count;
 
     struct PanRef {
