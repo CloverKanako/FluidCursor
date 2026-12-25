@@ -1,3 +1,4 @@
+#include "localization.h"
 #include "config.h"
 
 #include <algorithm>
@@ -157,26 +158,26 @@ bool GetFileLastWriteTime(const std::wstring& path, FILETIME& ft) {
 
 const wchar_t* PresetDisplayName(ThemePreset preset) {
     switch (preset) {
-    case ThemePreset::Mist:     return L"极简雾银";
-    case ThemePreset::Skydive:  return L"冰蓝流光";
-    case ThemePreset::Pure:     return L"霓虹流体";
-    case ThemePreset::Obsidian: return L"墨曜高反差";
-    case ThemePreset::Invert:   return L"黑白自适应";
-    case ThemePreset::Custom:   return L"自定义";
+    case ThemePreset::Mist:     return fc::i18n::Tr(L"Minimal Silver");
+    case ThemePreset::Skydive:  return fc::i18n::Tr(L"Ice Blue");
+    case ThemePreset::Pure:     return fc::i18n::Tr(L"Neon Fluid");
+    case ThemePreset::Obsidian: return fc::i18n::Tr(L"Obsidian");
+    case ThemePreset::Invert:   return fc::i18n::Tr(L"Adaptive B/W");
+    case ThemePreset::Custom:   return fc::i18n::Tr(L"Custom");
     }
-    return L"极简雾银";
+    return fc::i18n::Tr(L"Minimal Silver");
 }
 
 const wchar_t* PresetShortSubtitle(ThemePreset preset) {
     switch (preset) {
-    case ThemePreset::Mist:     return L"素净彗星";
-    case ThemePreset::Skydive:  return L"全特效流光";
-    case ThemePreset::Pure:     return L"纸飞机虹彩";
-    case ThemePreset::Obsidian: return L"浅色办公";
-    case ThemePreset::Invert:   return L"深浅通吃";
-    case ThemePreset::Custom:   return L"手动配置";
+    case ThemePreset::Mist:     return fc::i18n::Tr(L"Clean Comet");
+    case ThemePreset::Skydive:  return fc::i18n::Tr(L"Full Effects");
+    case ThemePreset::Pure:     return fc::i18n::Tr(L"Paper Plane");
+    case ThemePreset::Obsidian: return fc::i18n::Tr(L"Light Office");
+    case ThemePreset::Invert:   return fc::i18n::Tr(L"Universal Contrast");
+    case ThemePreset::Custom:   return fc::i18n::Tr(L"Manual");
     }
-    return L"手动配置";
+    return fc::i18n::Tr(L"Manual");
 }
 
 std::string PresetKeyName(ThemePreset preset) {
@@ -203,13 +204,13 @@ ThemePreset ParsePresetKey(const std::string& key) {
 
 const wchar_t* CursorStyleDisplayName(CursorStyle style) {
     switch (style) {
-    case CursorStyle::Skydive:    return L"Skydive 圆角无柄";
-    case CursorStyle::Classic:    return L"经典带柄锐角";
-    case CursorStyle::Osu:        return L"osu! 圆环准星";
-    case CursorStyle::Dot:        return L"极简悬浮光点";
-    case CursorStyle::PaperPlane: return L"极简纸飞机";
+    case CursorStyle::Skydive:    return fc::i18n::Tr(L"Skydive Rounded");
+    case CursorStyle::Classic:    return fc::i18n::Tr(L"Classic Arrow");
+    case CursorStyle::Osu:        return fc::i18n::Tr(L"osu! Ring");
+    case CursorStyle::Dot:        return fc::i18n::Tr(L"Minimal Dot");
+    case CursorStyle::PaperPlane: return fc::i18n::Tr(L"Paper Plane");
     }
-    return L"Skydive 圆角无柄";
+    return fc::i18n::Tr(L"Skydive Rounded");
 }
 
 std::string CursorStyleKeyName(CursorStyle style) {
@@ -234,13 +235,13 @@ CursorStyle ParseCursorStyleKey(const std::string& key) {
 
 const wchar_t* TrailStyleDisplayName(TrailStyle style) {
     switch (style) {
-    case TrailStyle::Comet:   return L"液态彗星流光";
-    case TrailStyle::Neon:    return L"霓虹辉光丝带";
-    case TrailStyle::Beads:   return L"osu! 光点尾迹";
-    case TrailStyle::Minimal: return L"极细轻盈丝线";
-    case TrailStyle::Fluid:   return L"流体虹彩涡流";
+    case TrailStyle::Comet:   return fc::i18n::Tr(L"Liquid Comet");
+    case TrailStyle::Neon:    return fc::i18n::Tr(L"Neon Ribbon");
+    case TrailStyle::Beads:   return fc::i18n::Tr(L"osu! Bead Trail");
+    case TrailStyle::Minimal: return fc::i18n::Tr(L"Fine Line");
+    case TrailStyle::Fluid:   return fc::i18n::Tr(L"Iridescent Fluid");
     }
-    return L"液态彗星流光";
+    return fc::i18n::Tr(L"Liquid Comet");
 }
 
 std::string TrailStyleKeyName(TrailStyle style) {
@@ -265,10 +266,10 @@ TrailStyle ParseTrailStyleKey(const std::string& key) {
 
 const wchar_t* MorphAnimStyleDisplayName(MorphAnimStyle style) {
     switch (style) {
-    case MorphAnimStyle::Grow: return L"顺势收展（保持形状）";
-    case MorphAnimStyle::Spin: return L"弧线旋正（经典旋转）";
+    case MorphAnimStyle::Grow: return fc::i18n::Tr(L"Stretch (keep orientation)");
+    case MorphAnimStyle::Spin: return fc::i18n::Tr(L"Arc Return (classic spin)");
     }
-    return L"顺势收展（保持形状）";
+    return fc::i18n::Tr(L"Stretch (keep orientation)");
 }
 
 std::string MorphAnimStyleKeyName(MorphAnimStyle style) {
@@ -658,6 +659,11 @@ bool ConfigManager::Load() {
     std::string content = ss.str();
 
     std::string sVal;
+    config_.language = "auto";
+    if (ExtractJsonString(content, "language", sVal)) {
+        const std::wstring id(sVal.begin(), sVal.end());
+        if (fc::i18n::ValidLocaleId(id)) config_.language = sVal;
+    }
     if (ExtractJsonString(content, "preset", sVal)) {
         config_.preset = ParsePresetKey(sVal);
     }
@@ -807,6 +813,7 @@ bool ConfigManager::Save() const {
     if (!ofs.is_open()) return false;
     ofs << std::fixed << std::setprecision(2);
     ofs << "{\n";
+    ofs << "  \"language\": \"" << config_.language << "\",\n";
     ofs << "  \"preset\": \"" << PresetKeyName(config_.preset) << "\",\n";
     ofs << "  \"cursorStyle\": \"" << CursorStyleKeyName(config_.cursorStyle) << "\",\n";
     ofs << "  \"trailStyle\": \"" << TrailStyleKeyName(config_.trailStyle) << "\",\n";
@@ -910,7 +917,9 @@ void ConfigManager::UpdateConfig(const AppConfig& cfg, bool saveToDisk) {
 }
 
 void ConfigManager::ResetToDefaults() {
+    auto lang = config_.language;
     config_ = AppConfig{};
+    config_.language = std::move(lang);
     config_.ApplyPreset(ThemePreset::Skydive);
     ClampConfig(config_);
     Save();

@@ -1,3 +1,4 @@
+#include "localization.h"
 #include "settings_ui.h"
 
 #include <commctrl.h>
@@ -55,7 +56,8 @@ enum ActionId : int {
     ACT_OPEN_CONFIG    = 2,
     ACT_RESTORE_CURSOR = 3,
     ACT_CHECK_UPDATES  = 4,
-    ACT_UIACCESS       = 5
+    ACT_UIACCESS       = 5,
+    ACT_LANGUAGE       = 6
 };
 
 enum SliderId : int {
@@ -81,16 +83,16 @@ struct SliderSpec {
 };
 
 constexpr SliderSpec kSliderSpecs[SLD_COUNT] = {
-    { L"指针大小",     12.0f,  56.0f,  1.0f, true  },
-    { L"拖尾粗细",      3.0f,  32.0f,  0.5f, true  },
-    { L"拖尾时长",     60.0f, 500.0f,  5.0f, true  },
-    { L"拖尾透明度",    5.0f, 100.0f,  1.0f, true  },
-    { L"轨迹精度节点", 12.0f, 128.0f,  4.0f, true  },
-    { L"变形起步速度", 40.0f, 800.0f, 10.0f, true  },
-    { L"融化过渡时长", 15.0f, 200.0f,  5.0f, true  },
-    { L"恢复过渡时长", 30.0f, 300.0f,  5.0f, true  },
-    { L"静止自动隐藏",  0.0f,  30.0f,  1.0f, false },
-    { L"硬件指针缩放", 20.0f, 250.0f,  5.0f, false }
+    { L"Pointer size",     12.0f,  56.0f,  1.0f, true  },
+    { L"Trail width",      3.0f,  32.0f,  0.5f, true  },
+    { L"Trail duration",     60.0f, 500.0f,  5.0f, true  },
+    { L"Trail opacity",    5.0f, 100.0f,  1.0f, true  },
+    { L"Path nodes", 12.0f, 128.0f,  4.0f, true  },
+    { L"Start speed", 40.0f, 800.0f, 10.0f, true  },
+    { L"Morph-in time", 15.0f, 200.0f,  5.0f, true  },
+    { L"Morph-out time", 30.0f, 300.0f,  5.0f, true  },
+    { L"Idle auto-hide",  0.0f,  30.0f,  1.0f, false },
+    { L"HW pointer size", 20.0f, 250.0f,  5.0f, false }
 };
 
 struct Palette {
@@ -284,7 +286,7 @@ std::wstring FormatSliderValue(const AppConfig& cfg, int sliderId) {
         std::swprintf(buf, 32, L"%d%%", static_cast<int>(std::lround(cfg.trailOpacity * 100.0f)));
         break;
     case SLD_TRAIL_NODES:
-        std::swprintf(buf, 32, L"%d 节点", cfg.maxTrailNodes);
+        std::swprintf(buf, 32, fc::i18n::Tr(L"%d nodes"), cfg.maxTrailNodes);
         break;
     case SLD_MORPH_SPEED:
         std::swprintf(buf, 32, L"%d px/s", static_cast<int>(std::lround(cfg.morphStartSpeed)));
@@ -296,8 +298,8 @@ std::wstring FormatSliderValue(const AppConfig& cfg, int sliderId) {
         std::swprintf(buf, 32, L"%d ms", static_cast<int>(std::lround(cfg.morphOutMs)));
         break;
     case SLD_AUTO_HIDE:
-        if (cfg.autoHideDelaySec < 0.5f) return L"关闭";
-        std::swprintf(buf, 32, L"%d 秒", static_cast<int>(std::lround(cfg.autoHideDelaySec)));
+        if (cfg.autoHideDelaySec < 0.5f) return fc::i18n::Tr(L"Off");
+        std::swprintf(buf, 32, fc::i18n::Tr(L"%d sec"), static_cast<int>(std::lround(cfg.autoHideDelaySec)));
         break;
     case SLD_REMOTE_SCALE:
         std::swprintf(buf, 32, L"%d%%", static_cast<int>(std::lround(cfg.remoteCursorScale * 100.0f)));
@@ -619,7 +621,7 @@ void SettingsUI::ShowOrFocus(
     int posX = std::max(mi.rcWork.left + 8, mi.rcWork.left + ((mi.rcWork.right - mi.rcWork.left) - winW) / 2);
     int posY = std::max(mi.rcWork.top + 8,  mi.rcWork.top  + ((mi.rcWork.bottom - mi.rcWork.top) - winH) / 2);
 
-    std::wstring title = std::wstring(L"FluidCursor v") + kAppVersionW + L" 设置";
+    std::wstring title = std::wstring(L"FluidCursor v") + kAppVersionW + fc::i18n::Tr(L" Settings");
     hwnd_ = CreateWindowExW(
         exStyle,
         kSettingsClassName,
@@ -672,6 +674,8 @@ void SettingsUI::SyncFromState(bool enabled, const AppConfig& cfg, bool autoStar
     currentAutoStart_ = autoStart;
     currentUIAccess_ = uiAccessActive;
     if (!IsOpen()) return;
+    const std::wstring title = std::wstring(L"FluidCursor v") + kAppVersionW + fc::i18n::Tr(L" Settings");
+    SetWindowTextW(hwnd_, title.c_str());
     EnsurePreviewBitmaps();
     RebuildLayout();
     RequestRepaint();
@@ -815,15 +819,16 @@ void SettingsUI::RebuildLayout() {
     };
 
     // --- Left Rail (always visible) ---
-    add(HitKind::MasterToggle, 0, 12, 82, 148, 44, L"一键开启或暂停动态指针特效（Ctrl+Alt+M）");
-    add(HitKind::NavTab, 0, 12, 140, 148, 40, L"快捷预设、指针/拖尾样式与配色");
-    add(HitKind::NavTab, 1, 12, 186, 148, 40, L"尺寸、拖尾手感、变形响应与物理效果");
-    add(HitKind::NavTab, 2, 12, 232, 148, 40, L"CPU/GPU 分块渲染、硬件指针与系统集成");
+    add(HitKind::MasterToggle, 0, 12, 82, 148, 44, fc::i18n::Tr(L"Enable or pause dynamic cursor effects (Ctrl+Alt+M)"));
+    add(HitKind::NavTab, 0, 12, 140, 148, 40, fc::i18n::Tr(L"Presets, pointer/trail shapes and colors"));
+    add(HitKind::NavTab, 1, 12, 186, 148, 40, fc::i18n::Tr(L"Sizes, trail motion, transitions and physics"));
+    add(HitKind::NavTab, 2, 12, 232, 148, 40, fc::i18n::Tr(L"CPU/GPU tile rendering, hardware pointer and system integration"));
 
-    add(HitKind::ActionButton, ACT_RESET_DEFAULTS, 12, 446, 148, 34, L"恢复所有参数为出厂默认预设");
-    add(HitKind::ActionButton, ACT_OPEN_CONFIG,    12, 486, 148, 34, L"在外部编辑器中打开 config.json");
-    add(HitKind::ActionButton, ACT_RESTORE_CURSOR, 12, 526, 148, 34, L"立即恢复 Windows 原生系统光标");
-    add(HitKind::ActionButton, ACT_CHECK_UPDATES,  12, 566, 148, 34, L"检查 GitHub Releases 最新版本");
+    add(HitKind::ActionButton, ACT_LANGUAGE, 12, 383, 148, 40, fc::i18n::Tr(L"Choose interface language"));
+    add(HitKind::ActionButton, ACT_RESET_DEFAULTS, 12, 446, 148, 34, fc::i18n::Tr(L"Restore factory defaults"));
+    add(HitKind::ActionButton, ACT_OPEN_CONFIG,    12, 486, 148, 34, fc::i18n::Tr(L"Open config.json in an external editor"));
+    add(HitKind::ActionButton, ACT_RESTORE_CURSOR, 12, 526, 148, 34, fc::i18n::Tr(L"Restore native Windows cursors now"));
+    add(HitKind::ActionButton, ACT_CHECK_UPDATES,  12, 566, 148, 34, fc::i18n::Tr(L"Check GitHub Releases for updates"));
 
     // --- Right Content Pane (x = 190..722, card width = 532, symmetrical 14px inner margin -> x = 204..708, inner = 504) ---
     if (activeTab_ == 0) {
@@ -834,8 +839,8 @@ void SettingsUI::RebuildLayout() {
             int px = 204 + col * 171;
             int py = 86 + row * 54;
             const wchar_t* tip = (kPresetOrder[i] == ThemePreset::Custom)
-                ? L"当前参数偏离内置预设时自动切换为自定义，保留你的全部配置"
-                : L"一键切换完整视觉预设（配色、指针、拖尾、特效与手感），不改动引擎与系统选项";
+                ? fc::i18n::Tr(L"Changing preset parameters selects Custom and retains your settings")
+                : fc::i18n::Tr(L"Switch visual presets without changing engine or system options");
             add(HitKind::PresetTile, i, px, py, 162, 46, tip);
         }
 
@@ -848,63 +853,65 @@ void SettingsUI::RebuildLayout() {
             add(HitKind::TrailTile, i, 205 + i * 102, 322, 94, 56,
                 TrailStyleDisplayName(static_cast<TrailStyle>(i)));
         }
-        add(HitKind::ColorSwatch, 0, 204,       406, 162, 32, L"点击自定义指针主体颜色（自动切入自定义预设）");
-        add(HitKind::ColorSwatch, 1, 204 + 171, 406, 162, 32, L"点击自定义光晕与描边颜色（自动切入自定义预设）");
-        add(HitKind::ColorSwatch, 2, 204 + 342, 406, 162, 32, L"点击自定义拖尾主色（自动切入自定义预设）");
+        add(HitKind::ColorSwatch, 0, 204,       406, 162, 32, fc::i18n::Tr(L"Choose pointer color (switches to Custom)"));
+        add(HitKind::ColorSwatch, 1, 204 + 171, 406, 162, 32, fc::i18n::Tr(L"Choose glow/outline color (switches to Custom)"));
+        add(HitKind::ColorSwatch, 2, 204 + 342, 406, 162, 32, fc::i18n::Tr(L"Choose trail color (switches to Custom)"));
 
         // Card 3: Morph Animation (2 cards: 2*247 + 10 = 504) + High-Speed Effects (3 pills: 3*162 + 2*9 = 504)
         add(HitKind::MorphTile, 0, 204,       492, 247, 46,
-            L"顺势收展（默认）：保持当前指针朝向，沿轮廓顺势收拢与长出，零旋转");
+            fc::i18n::Tr(L"Default: stretch along the shape without rotating"));
         add(HitKind::MorphTile, 1, 204 + 257, 492, 247, 46,
-            L"弧线旋正（经典）：高速移动时指向运动方向，停下时沿曲线弧度旋正");
+            fc::i18n::Tr(L"Classic: rotate toward movement, then return along an arc"));
 
-        add(HitKind::ToggleSwitch, TGL_SPEED_COLORS, 204,       550, 162, 34, L"速度越快，拖尾核心越明亮炽热");
-        add(HitKind::ToggleSwitch, TGL_SLASH_EFFECT, 204 + 171, 550, 162, 34, L"极速甩动时呈现锐利高光刀锋");
-        add(HitKind::ToggleSwitch, TGL_SPARKS,       204 + 342, 550, 162, 34, L"高速轨迹后方迸发细微流光火花");
+        add(HitKind::ToggleSwitch, TGL_SPEED_COLORS, 204,       550, 162, 34, fc::i18n::Tr(L"Brighter trail core at higher speeds"));
+        add(HitKind::ToggleSwitch, TGL_SLASH_EFFECT, 204 + 171, 550, 162, 34, fc::i18n::Tr(L"Sharp highlight during fast movement"));
+        add(HitKind::ToggleSwitch, TGL_SPARKS,       204 + 342, 550, 162, 34, fc::i18n::Tr(L"Small sparks behind fast movement"));
     } else if (activeTab_ == 1) {
         // Card 1: 5 Size & Trail Sliders (full inner width 504)
         for (int i = 0; i < 5; ++i) {
-            add(HitKind::Slider, i, 204, 82 + i * 34, 504, 28);
+            add(HitKind::Slider, i, 204, 82 + i * 34, 504, 28, fc::i18n::Tr(kSliderSpecs[i].label));
         }
         // Card 2: 5 Morph & Response Sliders
         for (int i = 0; i < 5; ++i) {
             const wchar_t* tip = (i + 5 == SLD_REMOTE_SCALE)
-                ? L"独立调节 0 延迟硬件指针（含全程硬件与远程自动模式）的尺寸倍率"
-                : L"";
+                ? fc::i18n::Tr(L"Adjust hardware pointer size in hardware and remote modes")
+                : fc::i18n::Tr(kSliderSpecs[i+5].label);
             add(HitKind::Slider, i + 5, 204, 300 + i * 34, 504, 28, tip);
         }
         // Card 3: 3 Interaction Toggles (symmetrical 3-column row: 3*162 + 2*9 = 504)
-        add(HitKind::ToggleSwitch, TGL_PHYSICS_BLUR, 204,       522, 162, 42, L"按每帧物理位移长度渲染快门运动模糊拖尾");
-        add(HitKind::ToggleSwitch, TGL_CLICK_PULSE,  204 + 171, 522, 162, 42, L"左键点击时触发轻微缩放与微光扩散波纹");
-        add(HitKind::ToggleSwitch, TGL_SHAKE_LOCATE, 204 + 342, 522, 162, 42, L"快速来回晃动鼠标时自动放大指针方便定位");
+        add(HitKind::ToggleSwitch, TGL_PHYSICS_BLUR, 204,       522, 162, 42, fc::i18n::Tr(L"Motion blur based on physical movement per frame"));
+        add(HitKind::ToggleSwitch, TGL_CLICK_PULSE,  204 + 171, 522, 162, 42, fc::i18n::Tr(L"Brief scale and glow pulse when left-clicking"));
+        add(HitKind::ToggleSwitch, TGL_SHAKE_LOCATE, 204 + 342, 522, 162, 42, fc::i18n::Tr(L"Enlarge pointer when shaking the mouse rapidly"));
     } else {
         // Card 1: 3 Render Engine Cards (3*162 + 2*9 = 504)
-        add(HitKind::EngineCard, 0, 204,       86, 162, 86, L"纯 CPU 分块光栅化：约 5 MB 内存、0 显存，完全不加载显卡驱动");
-        add(HitKind::EngineCard, 1, 204 + 171, 86, 162, 86, L"CPU + GPU 同帧分块协作：4K 流体千帧流畅，仅约 11 MB 显存，显卡满载自动无缝回退 CPU");
-        add(HitKind::EngineCard, 2, 204 + 342, 86, 162, 86, L"GPU 优先分块计算：最低 CPU 占用，显卡不可用或超时自动回退 CPU");
+        add(HitKind::EngineCard, 0, 204,       86, 162, 86, fc::i18n::Tr(L"CPU tile rendering: about 5 MB RAM, no GPU driver loaded"));
+        add(HitKind::EngineCard, 1, 204 + 171, 86, 162, 86, fc::i18n::Tr(L"Hybrid CPU/GPU tiles with automatic CPU fallback when GPU is busy"));
+        add(HitKind::EngineCard, 2, 204 + 342, 86, 162, 86, fc::i18n::Tr(L"GPU-first tiles, automatic CPU fallback if unavailable or timed out"));
 
         // Card 2: Hardware Cursor Toggles (full inner width 504)
-        add(HitKind::ToggleSwitch, TGL_HW_CURSOR,   204, 224, 504, 34, L"直接用 32bpp 硬件光标绘制指针，实现物理 0ms 延迟（仅叠加软件拖尾）");
-        add(HitKind::ToggleSwitch, TGL_AUTO_REMOTE, 204, 262, 504, 34, L"检测到 Parsec / 远程桌面会话时自动切入 0 延迟硬件指针模式");
+        add(HitKind::ToggleSwitch, TGL_HW_CURSOR,   204, 224, 504, 34, fc::i18n::Tr(L"Render pointer through the hardware cursor; overlay only draws trails"));
+        add(HitKind::ToggleSwitch, TGL_AUTO_REMOTE, 204, 262, 504, 34, fc::i18n::Tr(L"Switch to hardware cursor in Parsec/RDP sessions"));
 
         // Card 3: System & Behavior Toggles (2-col balanced: 2*247 + 10 = 504)
-        add(HitKind::ToggleSwitch, TGL_FULLSCREEN,  204,       346, 247, 34, L"运行全屏游戏时自动暂停，浏览器全屏视频不受影响");
-        add(HitKind::ToggleSwitch, TGL_EXCLUDE_CAP, 204 + 257, 346, 247, 34, L"录屏与截图工具捕获画面时自动隐藏动态指针层");
-        add(HitKind::ToggleSwitch, TGL_HOTKEYS,     204,       386, 247, 34, L"关闭后释放 Ctrl+Alt+M 与 Ctrl+Alt+S，避免与其他软件热键冲突");
-        add(HitKind::ToggleSwitch, TGL_AUTOSTART,   204 + 257, 386, 247, 34, L"登录 Windows 时自动在后台静默启动 FluidCursor");
-        add(HitKind::ToggleSwitch, TGL_HIDE_TRAY,   204,       426, 247, 34, L"隐藏右下角托盘图标；需要时再次双击 FluidCursor.exe 即可打开设置");
+        add(HitKind::ToggleSwitch, TGL_FULLSCREEN,  204,       346, 247, 34, fc::i18n::Tr(L"Pause in fullscreen games, but retain effects in fullscreen browser video"));
+        add(HitKind::ToggleSwitch, TGL_EXCLUDE_CAP, 204 + 257, 346, 247, 34, fc::i18n::Tr(L"Hide dynamic cursor from screen captures and recordings"));
+        add(HitKind::ToggleSwitch, TGL_HOTKEYS,     204,       386, 247, 34, fc::i18n::Tr(L"Free Ctrl+Alt+M and Ctrl+Alt+S for other apps"));
+        add(HitKind::ToggleSwitch, TGL_AUTOSTART,   204 + 257, 386, 247, 34, fc::i18n::Tr(L"Launch FluidCursor in the background when signing in"));
+        add(HitKind::ToggleSwitch, TGL_HIDE_TRAY,   204,       426, 247, 34, fc::i18n::Tr(L"Hide tray icon; run FluidCursor.exe again to open Settings"));
 
         // Card 4: UIAccess Action Button (right-aligned flush to x = 708)
         add(HitKind::ActionButton, ACT_UIACCESS, 590, 524, 118, 38,
-            L"启用 Windows 系统界面覆盖，使指针正常显示在开始菜单、控制栏和输入法选字框之上");
+            fc::i18n::Tr(L"Enable system UI overlay over Start, system controls and IME candidate windows"));
     }
 }
 
 void SettingsUI::Paint(HDC hdc) {
     RECT rc{};
     GetClientRect(hwnd_, &rc);
-    const int W = rc.right - rc.left;
-    const int H = rc.bottom - rc.top;
+    PaintCanvas(hdc, rc.right - rc.left, rc.bottom - rc.top);
+}
+
+void SettingsUI::PaintCanvas(HDC hdc, int W, int H, const TextAudit& audit) {
     if (W <= 0 || H <= 0) return;
 
     HDC memDC = CreateCompatibleDC(hdc);
@@ -957,6 +964,50 @@ void SettingsUI::Paint(HDC hdc) {
         sfRight.SetLineAlignment(Gdiplus::StringAlignmentCenter);
         sfRight.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
 
+        auto drawText = [&](const wchar_t* text, INT len, const Gdiplus::Font* font,
+                            const Gdiplus::RectF& rect, const Gdiplus::StringFormat* format,
+                            const Gdiplus::Brush* brush) {
+            if (!text || !*text || rect.Width <= 0 || rect.Height <= 0) return;
+            Gdiplus::StringFormat fmt(format);
+            fmt.SetTrimming(Gdiplus::StringTrimmingNone);
+            const INT count = len < 0 ? static_cast<INT>(wcslen(text)) : len;
+            Gdiplus::FontFamily family;
+            font->GetFamily(&family);
+            const float size = font->GetSize();
+            const auto flags = format->GetFormatFlags();
+            for (float pt = size; pt >= std::min(size, Sf(9.0f)) - 0.1f; pt -= 0.5f) {
+                Gdiplus::Font candidate(&family, pt, font->GetStyle(), font->GetUnit());
+                for (int wrap = 0; wrap <= 1; ++wrap) {
+                    fmt.SetFormatFlags(wrap ? ((flags & ~Gdiplus::StringFormatFlagsNoWrap) | Gdiplus::StringFormatFlagsLineLimit) : (flags | Gdiplus::StringFormatFlagsNoWrap));
+                    Gdiplus::RectF measured;
+                    INT fitted = 0, lines = 0;
+                    // Measure against an unconstrained height (and width for a single line).
+                    // Measuring inside the destination rect itself can report clipped bounds.
+                    Gdiplus::RectF probe(0.0f, 0.0f, wrap ? rect.Width : 16384.0f, 16384.0f);
+                    g.MeasureString(text, count, &candidate, probe, &fmt, &measured, &fitted, &lines);
+                    if (fitted >= count && measured.Width <= rect.Width - 1.0f && measured.Height <= rect.Height + 0.5f) {
+                        if (audit) {
+                            Gdiplus::RectF bounds{};
+                            INT actualFit = 0, actualLines = 0;
+                            auto status = g.MeasureString(text, count, &candidate, rect, &fmt,
+                                                          &bounds, &actualFit, &actualLines);
+                            audit(std::wstring_view(text, count),
+                                  {bounds.X, bounds.Y, bounds.Width, bounds.Height},
+                                  status == Gdiplus::Ok && actualFit >= count &&
+                                  bounds.Width > 0 && bounds.Height > 0);
+                        }
+                        g.DrawString(text, count, &candidate, rect, &fmt, brush);
+                        return;
+                    }
+                }
+            }
+            if (audit) audit(std::wstring_view(text, count), {rect.X, rect.Y, rect.Width, rect.Height}, false);
+            // Keep a readable minimum size and wrap long community translations; the control has a full tooltip.
+            Gdiplus::Font minimum(&family, std::min(size, Sf(9.0f)), font->GetStyle(), font->GetUnit());
+            fmt.SetFormatFlags(flags & ~Gdiplus::StringFormatFlagsNoWrap);
+            g.DrawString(text, count, &minimum, rect, &fmt, brush);
+        };
+
         // 1. Background split: Left Navigation Rail + Right Canvas
         Gdiplus::SolidBrush canvasBr(pal.canvasBg);
         g.FillRectangle(&canvasBr, 0, 0, W, H);
@@ -978,14 +1029,14 @@ void SettingsUI::Paint(HDC hdc) {
                     Gdiplus::RectF(bx - Sf(6.0f), by - Sf(2.0f), bsz + Sf(12.0f), bsz + Sf(4.0f)));
             }
 
-            g.DrawString(L"FluidCursor", -1, &fBrand,
+            drawText(L"FluidCursor", -1, &fBrand,
                 Gdiplus::RectF(Sf(56.0f), Sf(18.0f), Sf(106.0f), Sf(20.0f)), &sfLeft, &brPrimary);
 
             // Version pill
             Gdiplus::SolidBrush vBg(pal.accentSoft);
             FillRoundRect(g, vBg, Sf(56.0f), Sf(39.0f), Sf(46.0f), Sf(16.0f), Sf(8.0f));
             std::wstring vTxt = std::wstring(L"v") + kAppVersionW;
-            g.DrawString(vTxt.c_str(), -1, &fMicro,
+            drawText(vTxt.c_str(), -1, &fMicro,
                 Gdiplus::RectF(Sf(56.0f), Sf(39.0f), Sf(46.0f), Sf(16.0f)), &sfCenter, &brAccent);
         }
 
@@ -997,17 +1048,17 @@ void SettingsUI::Paint(HDC hdc) {
             FillRoundRect(g, cardBr, sx, sy, sw, sh, Sf(10.0f));
             DrawRoundRect(g, cardPen, sx + 0.5f, sy + 0.5f, sw - 1.0f, sh - 1.0f, Sf(10.0f));
 
-            g.DrawString(L"当前预设", -1, &fSmall,
+            drawText(fc::i18n::Tr(L"Current preset"), -1, &fSmall,
                 Gdiplus::RectF(sx + Sf(12.0f), sy + Sf(8.0f), sw - Sf(24.0f), Sf(16.0f)), &sfLeft, &brMuted);
-            g.DrawString(PresetDisplayName(activePreset), -1, &fBodyBold,
+            drawText(PresetDisplayName(activePreset), -1, &fBodyBold,
                 Gdiplus::RectF(sx + Sf(12.0f), sy + Sf(25.0f), sw - Sf(24.0f), Sf(18.0f)), &sfLeft, &brPrimary);
 
-            const wchar_t* engLabel = (engineMode == 0) ? L"仅 CPU · 0 显存"
-                                    : (engineMode == 1) ? L"CPU+GPU 混渲"
-                                                        : L"仅 GPU 加速";
+            const wchar_t* engLabel = (engineMode == 0) ? fc::i18n::Tr(L"CPU only | no VRAM")
+                                    : (engineMode == 1) ? fc::i18n::Tr(L"CPU+GPU")
+                                                        : fc::i18n::Tr(L"GPU first");
             Gdiplus::SolidBrush eBg(pal.accentSoft);
             FillRoundRect(g, eBg, sx + Sf(10.0f), sy + Sf(49.0f), sw - Sf(20.0f), Sf(20.0f), Sf(6.0f));
-            g.DrawString(engLabel, -1, &fMicro,
+            drawText(engLabel, -1, &fMicro,
                 Gdiplus::RectF(sx + Sf(10.0f), sy + Sf(49.0f), sw - Sf(20.0f), Sf(20.0f)), &sfCenter, &brAccent);
         }
 
@@ -1023,68 +1074,68 @@ void SettingsUI::Paint(HDC hdc) {
             DrawRoundRect(g, cPen, Sf(static_cast<float>(x)) + 0.5f, Sf(static_cast<float>(y)) + 0.5f,
                           Sf(static_cast<float>(w)) - 1.0f, Sf(static_cast<float>(h)) - 1.0f, Sf(12.0f));
             if (title && *title) {
-                g.DrawString(title, -1, &fCardTitle,
+                drawText(title, -1, &fCardTitle,
                     Gdiplus::RectF(Sf(static_cast<float>(x + 14)), Sf(static_cast<float>(y + 10)),
                                    Sf(220.0f), Sf(20.0f)), &sfLeft, &brPrimary);
             }
             if (rightHint && *rightHint) {
-                g.DrawString(rightHint, -1, &fSmall,
+                drawText(rightHint, -1, &fSmall,
                     Gdiplus::RectF(Sf(static_cast<float>(x + 200)), Sf(static_cast<float>(y + 11)),
                                    Sf(static_cast<float>(w - 214)), Sf(18.0f)), &sfRight, &brMuted);
             }
         };
 
         if (activeTab_ == 0) {
-            g.DrawString(L"外观与预设", -1, &fPageTitle,
+            drawText(fc::i18n::Tr(L"Appearance & presets"), -1, &fPageTitle,
                 Gdiplus::RectF(Sf(190.0f), Sf(14.0f), Sf(240.0f), Sf(26.0f)), &sfLeft, &brPrimary);
-            g.DrawString(L"修改即时生效", -1, &fSmall,
+            drawText(fc::i18n::Tr(L"Changes apply immediately"), -1, &fSmall,
                 Gdiplus::RectF(Sf(500.0f), Sf(18.0f), Sf(222.0f), Sf(20.0f)), &sfRight, &brMuted);
 
-            drawCardShell(190, 48, 532, 150, L"快捷预设", L"修改下方任意参数自动切为自定义");
+            drawCardShell(190, 48, 532, 150, fc::i18n::Tr(L"Visual preset"), fc::i18n::Tr(L"Edits below switch to Custom"));
             {
                 Gdiplus::SolidBrush cBr(pal.cardBg);
                 Gdiplus::Pen cPen(pal.cardBorder, 1.0f);
                 FillRoundRect(g, cBr, Sf(190.0f), Sf(208.0f), Sf(532.0f), Sf(240.0f), Sf(12.0f));
                 DrawRoundRect(g, cPen, Sf(190.0f) + 0.5f, Sf(208.0f) + 0.5f, Sf(532.0f) - 1.0f, Sf(240.0f) - 1.0f, Sf(12.0f));
-                g.DrawString(L"指针样式", -1, &fCardTitle, Gdiplus::RectF(Sf(204.0f), Sf(214.0f), Sf(140.0f), Sf(18.0f)), &sfLeft, &brPrimary);
-                g.DrawString(L"悬停预览名称", -1, &fSmall, Gdiplus::RectF(Sf(520.0f), Sf(215.0f), Sf(186.0f), Sf(16.0f)), &sfRight, &brMuted);
-                g.DrawString(L"拖尾样式", -1, &fCardTitle, Gdiplus::RectF(Sf(204.0f), Sf(300.0f), Sf(140.0f), Sf(18.0f)), &sfLeft, &brPrimary);
-                g.DrawString(L"配色微调", -1, &fCardTitle, Gdiplus::RectF(Sf(204.0f), Sf(386.0f), Sf(140.0f), Sf(18.0f)), &sfLeft, &brPrimary);
+                drawText(fc::i18n::Tr(L"Pointer style"), -1, &fCardTitle, Gdiplus::RectF(Sf(204.0f), Sf(214.0f), Sf(140.0f), Sf(18.0f)), &sfLeft, &brPrimary);
+                drawText(fc::i18n::Tr(L"Hover to preview name"), -1, &fSmall, Gdiplus::RectF(Sf(520.0f), Sf(215.0f), Sf(186.0f), Sf(16.0f)), &sfRight, &brMuted);
+                drawText(fc::i18n::Tr(L"Trail style"), -1, &fCardTitle, Gdiplus::RectF(Sf(204.0f), Sf(300.0f), Sf(140.0f), Sf(18.0f)), &sfLeft, &brPrimary);
+                drawText(fc::i18n::Tr(L"Color tuning"), -1, &fCardTitle, Gdiplus::RectF(Sf(204.0f), Sf(386.0f), Sf(140.0f), Sf(18.0f)), &sfLeft, &brPrimary);
             }
-            drawCardShell(190, 458, 532, 138, L"变形动画与高速特效");
+            drawCardShell(190, 458, 532, 138, fc::i18n::Tr(L"Morph & speed effects"));
         } else if (activeTab_ == 1) {
-            g.DrawString(L"手感与动态参数", -1, &fPageTitle,
+            drawText(fc::i18n::Tr(L"Motion & behavior"), -1, &fPageTitle,
                 Gdiplus::RectF(Sf(190.0f), Sf(14.0f), Sf(260.0f), Sf(26.0f)), &sfLeft, &brPrimary);
-            g.DrawString(L"拖动或滚轮微调 · 实时预览", -1, &fSmall,
+            drawText(fc::i18n::Tr(L"Drag or scroll to tune | live preview"), -1, &fSmall,
                 Gdiplus::RectF(Sf(460.0f), Sf(18.0f), Sf(262.0f), Sf(20.0f)), &sfRight, &brMuted);
 
-            drawCardShell(190, 48,  532, 210, L"尺寸与拖尾");
-            drawCardShell(190, 266, 532, 210, L"变形与响应");
-            drawCardShell(190, 484, 532, 96,  L"交互与物理效果");
+            drawCardShell(190, 48,  532, 210, fc::i18n::Tr(L"Size & trail"));
+            drawCardShell(190, 266, 532, 210, fc::i18n::Tr(L"Morph & response"));
+            drawCardShell(190, 484, 532, 96,  fc::i18n::Tr(L"Interactions & physics"));
         } else {
-            g.DrawString(L"渲染引擎与系统集成", -1, &fPageTitle,
+            drawText(fc::i18n::Tr(L"Engine & system integration"), -1, &fPageTitle,
                 Gdiplus::RectF(Sf(190.0f), Sf(14.0f), Sf(260.0f), Sf(26.0f)), &sfLeft, &brPrimary);
-            g.DrawString(L"低延迟 · 低显存 · 安全兜底", -1, &fSmall,
+            drawText(fc::i18n::Tr(L"Low latency | low VRAM | fallback"), -1, &fSmall,
                 Gdiplus::RectF(Sf(460.0f), Sf(18.0f), Sf(262.0f), Sf(20.0f)), &sfRight, &brMuted);
 
-            drawCardShell(190, 48,  532, 138, L"渲染引擎模式", L"关闭 GPU 时完全卸载显卡驱动");
-            drawCardShell(190, 194, 532, 110, L"0 延迟硬件指针");
-            drawCardShell(190, 312, 532, 160, L"行为与系统设置");
+            drawCardShell(190, 48,  532, 138, fc::i18n::Tr(L"Rendering mode"), fc::i18n::Tr(L"GPU driver unloaded when GPU mode is off"));
+            drawCardShell(190, 194, 532, 110, fc::i18n::Tr(L"Hardware pointer mode"));
+            drawCardShell(190, 312, 532, 160, fc::i18n::Tr(L"Behavior & system"));
             drawCardShell(190, 480, 532, 116, nullptr);
 
             // UIAccess Banner text inside Card 4
-            g.DrawString(L"系统界面置顶覆盖（UIAccess）", -1, &fCardTitle,
+            drawText(fc::i18n::Tr(L"System UI overlay (UIAccess)"), -1, &fCardTitle,
                 Gdiplus::RectF(Sf(206.0f), Sf(498.0f), Sf(260.0f), Sf(20.0f)), &sfLeft, &brPrimary);
             {
                 Gdiplus::SolidBrush stBg(currentUIAccess_ ? pal.successSoft : pal.tileBg);
                 Gdiplus::SolidBrush stTxt(currentUIAccess_ ? pal.success : pal.textMuted);
                 FillRoundRect(g, stBg, Sf(396.0f), Sf(499.0f), Sf(54.0f), Sf(19.0f), Sf(9.5f));
-                g.DrawString(currentUIAccess_ ? L"已启用" : L"未启用", -1, &fMicro,
+                drawText(currentUIAccess_ ? fc::i18n::Tr(L"Enabled") : fc::i18n::Tr(L"Disabled"), -1, &fMicro,
                     Gdiplus::RectF(Sf(396.0f), Sf(499.0f), Sf(54.0f), Sf(19.0f)), &sfCenter, &stTxt);
             }
-            g.DrawString(L"让动态指针稳定覆盖开始菜单、音量控制栏与系统输入法选字框", -1, &fSmall,
+            drawText(fc::i18n::Tr(L"Draw over Start, volume controls and IME windows"), -1, &fSmall,
                 Gdiplus::RectF(Sf(206.0f), Sf(526.0f), Sf(368.0f), Sf(20.0f)), &sfLeft, &brSecondary);
-            g.DrawString(L"通过自签名本地信任证书授权，不联网、不驻留额外服务", -1, &fSmall,
+            drawText(fc::i18n::Tr(L"Uses a locally trusted self-signed certificate; no extra service"), -1, &fSmall,
                 Gdiplus::RectF(Sf(206.0f), Sf(548.0f), Sf(368.0f), Sf(18.0f)), &sfLeft, &brMuted);
         }
 
@@ -1110,19 +1161,19 @@ void SettingsUI::Paint(HDC hdc) {
 
         auto toggleLabel = [&](int tid) -> const wchar_t* {
             switch (tid) {
-            case TGL_SPEED_COLORS: return L"速度分级配色";
-            case TGL_SLASH_EFFECT: return L"空间斩击";
-            case TGL_SPARKS:       return L"火花粒子";
-            case TGL_PHYSICS_BLUR: return L"物理运动模糊";
-            case TGL_CLICK_PULSE:  return L"点击微光波纹";
-            case TGL_SHAKE_LOCATE: return L"晃动放大定位";
-            case TGL_HW_CURSOR:    return L"全程 0 延迟硬件指针（仅渲染拖尾，零指针延迟）";
-            case TGL_AUTO_REMOTE:  return L"远程桌面自动 0 延迟（Parsec / RDP 自动切换）";
-            case TGL_FULLSCREEN:   return L"全屏自动暂停";
-            case TGL_EXCLUDE_CAP:  return L"截图自动隐藏指针";
-            case TGL_HOTKEYS:      return L"启用全局快捷键";
-            case TGL_AUTOSTART:    return L"开机自动启动";
-            case TGL_HIDE_TRAY:    return L"隐藏托盘图标";
+            case TGL_SPEED_COLORS: return fc::i18n::Tr(L"Speed colors");
+            case TGL_SLASH_EFFECT: return fc::i18n::Tr(L"Speed slash");
+            case TGL_SPARKS:       return fc::i18n::Tr(L"Spark particles");
+            case TGL_PHYSICS_BLUR: return fc::i18n::Tr(L"Motion blur");
+            case TGL_CLICK_PULSE:  return fc::i18n::Tr(L"Click glow pulse");
+            case TGL_SHAKE_LOCATE: return fc::i18n::Tr(L"Shake to locate");
+            case TGL_HW_CURSOR:    return fc::i18n::Tr(L"Hardware pointer throughout (overlay trail only)");
+            case TGL_AUTO_REMOTE:  return fc::i18n::Tr(L"Auto hardware pointer in remote sessions (Parsec/RDP)");
+            case TGL_FULLSCREEN:   return fc::i18n::Tr(L"Pause in fullscreen");
+            case TGL_EXCLUDE_CAP:  return fc::i18n::Tr(L"Hide pointer in captures");
+            case TGL_HOTKEYS:      return fc::i18n::Tr(L"Enable global hotkeys");
+            case TGL_AUTOSTART:    return fc::i18n::Tr(L"Start with Windows");
+            case TGL_HIDE_TRAY:    return fc::i18n::Tr(L"Hide tray icon");
             default: return L"";
             }
         };
@@ -1141,7 +1192,7 @@ void SettingsUI::Paint(HDC hdc) {
                 Gdiplus::Pen bd(currentEnabled_ ? pal.accentBorder : pal.cardBorder, currentEnabled_ ? Sf(1.2f) : 1.0f);
                 FillRoundRect(g, bg, x, y, w, h, Sf(10.0f));
                 DrawRoundRect(g, bd, x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, Sf(10.0f));
-                g.DrawString(L"动态特效", -1, &fBodyBold,
+                drawText(fc::i18n::Tr(L"Effects"), -1, &fBodyBold,
                     Gdiplus::RectF(x + Sf(12.0f), y, w - Sf(58.0f), h), &sfLeft, &brPrimary);
                 DrawPillToggle(g, x + w - Sf(46.0f), y + (h - Sf(20.0f)) * 0.5f, Sf(36.0f), Sf(20.0f),
                                currentEnabled_, isHover, pal);
@@ -1158,11 +1209,11 @@ void SettingsUI::Paint(HDC hdc) {
                     Gdiplus::SolidBrush bar(pal.accent);
                     FillRoundRect(g, bar, x + Sf(2.0f), y + Sf(10.0f), Sf(3.0f), h - Sf(20.0f), Sf(1.5f));
                 }
-                const wchar_t* labels[3] = { L"外观预设", L"手感微调", L"引擎与系统" };
+                const wchar_t* labels[3] = { fc::i18n::Tr(L"Appearance"), fc::i18n::Tr(L"Motion"), fc::i18n::Tr(L"Engine") };
                 Gdiplus::Color ic = sel ? pal.accent : (isHover ? pal.textPrimary : pal.textSecondary);
                 DrawNavIcon(g, item.id, x + Sf(22.0f), y + h * 0.5f, Sf(16.0f), ic);
                 Gdiplus::SolidBrush tBr(sel ? pal.textPrimary : (isHover ? pal.textPrimary : pal.textSecondary));
-                g.DrawString(labels[item.id], -1, sel ? &fBodyBold : &fBody,
+                drawText(labels[item.id], -1, sel ? &fBodyBold : &fBody,
                     Gdiplus::RectF(x + Sf(38.0f), y, w - Sf(44.0f), h), &sfLeft, &tBr);
                 break;
             }
@@ -1178,9 +1229,9 @@ void SettingsUI::Paint(HDC hdc) {
 
                 DrawPresetBadge(g, p, currentCfg_, x + Sf(9.0f), y + (h - Sf(28.0f)) * 0.5f, Sf(28.0f));
 
-                g.DrawString(PresetDisplayName(p), -1, sel ? &fBodyBold : &fBody,
+                drawText(PresetDisplayName(p), -1, sel ? &fBodyBold : &fBody,
                     Gdiplus::RectF(x + Sf(44.0f), y + Sf(6.0f), w - Sf(54.0f), Sf(18.0f)), &sfLeft, &brPrimary);
-                g.DrawString(PresetShortSubtitle(p), -1, &fSmall,
+                drawText(PresetShortSubtitle(p), -1, &fSmall,
                     Gdiplus::RectF(x + Sf(44.0f), y + Sf(24.0f), w - Sf(54.0f), Sf(16.0f)), &sfLeft,
                     sel ? &brAccent : &brMuted);
 
@@ -1245,7 +1296,7 @@ void SettingsUI::Paint(HDC hdc) {
                 FillRoundRect(g, bg, x, y, w, h, Sf(8.0f));
                 DrawRoundRect(g, bd, x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, Sf(8.0f));
 
-                const wchar_t* tag = (item.id == 0) ? L"主体" : (item.id == 1 ? L"光晕" : L"拖尾");
+                const wchar_t* tag = (item.id == 0) ? fc::i18n::Tr(L"Pointer") : (item.id == 1 ? fc::i18n::Tr(L"Glow") : fc::i18n::Tr(L"Trail"));
                 std::string hexStr = (item.id == 0) ? currentCfg_.customColorHex
                                    : (item.id == 1 ? currentCfg_.customAccentHex : currentCfg_.customTrailHex);
                 COLORREF cr = RGB(220, 228, 240);
@@ -1273,10 +1324,10 @@ void SettingsUI::Paint(HDC hdc) {
                 g.FillEllipse(&swBr, sx, sy, d, d);
                 g.DrawEllipse(&swBd, sx, sy, d, d);
 
-                g.DrawString(tag, -1, &fBody,
+                drawText(tag, -1, &fBody,
                     Gdiplus::RectF(x + Sf(32.0f), y, Sf(44.0f), h), &sfLeft, &brPrimary);
                 std::wstring wHex = Utf8ToWide(hexStr);
-                g.DrawString(wHex.c_str(), -1, &fMono,
+                drawText(wHex.c_str(), -1, &fMono,
                     Gdiplus::RectF(x + Sf(74.0f), y, w - Sf(84.0f), h), &sfRight, &brSecondary);
                 break;
             }
@@ -1296,10 +1347,10 @@ void SettingsUI::Paint(HDC hdc) {
                 FillRoundRect(g, pBg, bx, by, bw, bh, Sf(7.0f));
                 DrawMorphIcon(g, ms, liveTheme, bx + bw * 0.5f, by + bh * 0.5f, Sf(22.0f));
 
-                g.DrawString(ms == MorphAnimStyle::Grow ? L"顺势收展（默认）" : L"弧线旋正（经典）",
+                drawText(ms == MorphAnimStyle::Grow ? fc::i18n::Tr(L"Stretch (default)") : fc::i18n::Tr(L"Arc return (classic)"),
                     -1, sel ? &fBodyBold : &fBody,
                     Gdiplus::RectF(x + Sf(48.0f), y + Sf(6.0f), w - Sf(64.0f), Sf(18.0f)), &sfLeft, &brPrimary);
-                g.DrawString(ms == MorphAnimStyle::Grow ? L"保持朝向 · 沿轮廓收拢长出" : L"随移动偏转 · 沿弧度旋正",
+                drawText(ms == MorphAnimStyle::Grow ? fc::i18n::Tr(L"Keep orientation | stretch along shape") : fc::i18n::Tr(L"Face movement | arc back"),
                     -1, &fSmall,
                     Gdiplus::RectF(x + Sf(48.0f), y + Sf(24.0f), w - Sf(64.0f), Sf(16.0f)), &sfLeft,
                     sel ? &brAccent : &brMuted);
@@ -1314,7 +1365,7 @@ void SettingsUI::Paint(HDC hdc) {
                 FillRoundRect(g, bg, x, y, w, h, Sf(8.0f));
                 DrawRoundRect(g, bd, x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, Sf(8.0f));
 
-                g.DrawString(toggleLabel(item.id), -1, &fBody,
+                drawText(toggleLabel(item.id), -1, &fBody,
                     Gdiplus::RectF(x + Sf(12.0f), y, w - Sf(60.0f), h), &sfLeft, &brPrimary);
                 DrawPillToggle(g, x + w - Sf(44.0f), y + (h - Sf(18.0f)) * 0.5f, Sf(34.0f), Sf(18.0f),
                                on, isHover, pal);
@@ -1332,11 +1383,11 @@ void SettingsUI::Paint(HDC hdc) {
                     FillRoundRect(g, rowBg, x - Sf(6.0f), y, w + Sf(12.0f), h, Sf(7.0f));
                 }
 
-                g.DrawString(spec.label, -1, &fBody,
-                    Gdiplus::RectF(x + Sf(2.0f), y, Sf(106.0f), h), &sfLeft, &brPrimary);
+                drawText(fc::i18n::Tr(spec.label), -1, &fBody,
+                    Gdiplus::RectF(x + Sf(2.0f), y, Sf(148.0f), h), &sfLeft, &brPrimary);
 
-                const float trX = x + Sf(114.0f);
-                const float trW = w - Sf(192.0f);
+                const float trX = x + Sf(156.0f);
+                const float trW = w - Sf(234.0f);
                 const float trH = Sf(5.0f);
                 const float trY = y + (h - trH) * 0.5f;
 
@@ -1359,7 +1410,7 @@ void SettingsUI::Paint(HDC hdc) {
                 std::wstring vStr = FormatSliderValue(currentCfg_, item.id);
                 Gdiplus::SolidBrush badgeBg(active ? pal.accentSoft : pal.tileBg);
                 FillRoundRect(g, badgeBg, x + w - Sf(68.0f), y + Sf(4.0f), Sf(66.0f), h - Sf(8.0f), Sf(6.0f));
-                g.DrawString(vStr.c_str(), -1, &fMono,
+                drawText(vStr.c_str(), -1, &fMono,
                     Gdiplus::RectF(x + w - Sf(68.0f), y + Sf(4.0f), Sf(66.0f), h - Sf(8.0f)), &sfCenter,
                     active ? &brAccent : &brSecondary);
                 break;
@@ -1373,23 +1424,23 @@ void SettingsUI::Paint(HDC hdc) {
                 FillRoundRect(g, bg, x, y, w, h, Sf(10.0f));
                 DrawRoundRect(g, bd, x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, Sf(10.0f));
 
-                const wchar_t* titles[3] = { L"仅 CPU", L"CPU+GPU 混渲", L"仅 GPU" };
-                const wchar_t* stat1[3]  = { L"约 5 MB · 0 显存", L"4K 千帧 · 11 MB 显存", L"最低 CPU 占用" };
-                const wchar_t* stat2[3]  = { L"不加载显卡驱动", L"同帧协作 · 自动回退", L"满载自动回退 CPU" };
+                const wchar_t* titles[3] = { fc::i18n::Tr(L"CPU only"), fc::i18n::Tr(L"CPU+GPU"), fc::i18n::Tr(L"GPU first") };
+                const wchar_t* stat1[3]  = { fc::i18n::Tr(L"About 5 MB | no VRAM"), fc::i18n::Tr(L"4K | 11 MB VRAM"), fc::i18n::Tr(L"Lowest CPU load") };
+                const wchar_t* stat2[3]  = { fc::i18n::Tr(L"No GPU driver loaded"), fc::i18n::Tr(L"Shared tiles | fallback"), fc::i18n::Tr(L"CPU fallback under load") };
 
-                g.DrawString(titles[item.id], -1, &fBodyBold,
+                drawText(titles[item.id], -1, &fBodyBold,
                     Gdiplus::RectF(x + Sf(12.0f), y + Sf(12.0f), w - Sf(24.0f), Sf(20.0f)), &sfLeft, &brPrimary);
                 if (item.id == 1) {
                     Gdiplus::SolidBrush recBg(pal.accent);
                     FillRoundRect(g, recBg, x + w - Sf(40.0f), y + Sf(12.0f), Sf(30.0f), Sf(16.0f), Sf(8.0f));
                     Gdiplus::SolidBrush recTxt(Gdiplus::Color(255, 12, 18, 28));
-                    g.DrawString(L"推荐", -1, &fMicro,
+                    drawText(fc::i18n::Tr(L"Best"), -1, &fMicro,
                         Gdiplus::RectF(x + w - Sf(40.0f), y + Sf(12.0f), Sf(30.0f), Sf(16.0f)), &sfCenter, &recTxt);
                 }
-                g.DrawString(stat1[item.id], -1, &fSmall,
+                drawText(stat1[item.id], -1, &fSmall,
                     Gdiplus::RectF(x + Sf(12.0f), y + Sf(38.0f), w - Sf(24.0f), Sf(18.0f)), &sfLeft,
                     sel ? &brAccent : &brSecondary);
-                g.DrawString(stat2[item.id], -1, &fSmall,
+                drawText(stat2[item.id], -1, &fSmall,
                     Gdiplus::RectF(x + Sf(12.0f), y + Sf(58.0f), w - Sf(24.0f), Sf(18.0f)), &sfLeft, &brMuted);
                 break;
             }
@@ -1407,18 +1458,24 @@ void SettingsUI::Paint(HDC hdc) {
                         DrawRoundRect(g, bd, x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, Sf(9.0f));
                     }
                     Gdiplus::SolidBrush tBr(currentUIAccess_ ? pal.textPrimary : Gdiplus::Color(255, 12, 18, 28));
-                    g.DrawString(currentUIAccess_ ? L"卸载覆盖" : L"一键启用", -1, &fBodyBold,
+                    drawText(currentUIAccess_ ? fc::i18n::Tr(L"Uninstall overlay") : fc::i18n::Tr(L"Enable overlay"), -1, &fBodyBold,
                         Gdiplus::RectF(x, y, w, h), &sfCenter, &tBr);
                 } else {
                     Gdiplus::SolidBrush bg(isHover ? pal.tileHover : Gdiplus::Color(0, 0, 0, 0));
                     if (isHover) FillRoundRect(g, bg, x, y, w, h, Sf(7.0f));
                     const wchar_t* txt = L"";
-                    if (item.id == ACT_RESET_DEFAULTS) txt = L"恢复默认预设";
-                    else if (item.id == ACT_OPEN_CONFIG) txt = L"打开配置文件";
-                    else if (item.id == ACT_RESTORE_CURSOR) txt = L"重置系统光标";
-                    else if (item.id == ACT_CHECK_UPDATES) txt = L"检查版本更新";
+                    if (item.id == ACT_RESET_DEFAULTS) txt = fc::i18n::Tr(L"Restore defaults");
+                    else if (item.id == ACT_OPEN_CONFIG) txt = fc::i18n::Tr(L"Open config file");
+                    else if (item.id == ACT_RESTORE_CURSOR) txt = fc::i18n::Tr(L"Restore cursors");
+                    else if (item.id == ACT_CHECK_UPDATES) txt = fc::i18n::Tr(L"Check for updates");
+                    std::wstring languageText;
+                    if (item.id == ACT_LANGUAGE) {
+                        auto id = std::wstring(currentCfg_.language.begin(), currentCfg_.language.end());
+                        languageText = std::wstring(fc::i18n::Tr(L"Language")) + L": " + (id == L"auto" ? fc::i18n::Tr(L"System language") : fc::i18n::LanguageName(id)) + L" \u25BE";
+                        txt = languageText.c_str();
+                    }
                     Gdiplus::SolidBrush tBr(isHover ? pal.textPrimary : pal.textSecondary);
-                    g.DrawString(txt, -1, &fBody,
+                    drawText(txt, -1, &fBody,
                         Gdiplus::RectF(x + Sf(12.0f), y, w - Sf(20.0f), h), &sfLeft, &tBr);
                 }
                 break;
@@ -1492,8 +1549,8 @@ void SettingsUI::UpdateSliderFromX(int sliderId, int mouseX, bool saveToDisk) {
     }
     if (!target) return;
 
-    const float trX = static_cast<float>(target->rect.left) + Sf(114.0f);
-    const float trW = static_cast<float>(target->rect.right - target->rect.left) - Sf(192.0f);
+    const float trX = static_cast<float>(target->rect.left) + Sf(156.0f);
+    const float trW = static_cast<float>(target->rect.right - target->rect.left) - Sf(234.0f);
     if (trW <= 4.0f) return;
 
     const float frac = std::clamp((static_cast<float>(mouseX) - trX) / trW, 0.0f, 1.0f);
@@ -1601,7 +1658,35 @@ void SettingsUI::HandleClick(const HitItem& item) {
     }
 
     case HitKind::ActionButton:
-        if (item.id == ACT_RESET_DEFAULTS && callbacks_.onResetDefaults) callbacks_.onResetDefaults();
+        if (item.id == ACT_LANGUAGE) {
+            HMENU menu = CreatePopupMenu();
+            if (!menu) break;
+            AppendMenuW(menu, MF_STRING | (currentCfg_.language == "auto" ? MF_CHECKED : 0), 1, fc::i18n::Tr(L"System language"));
+            AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+            const auto& ids = fc::i18n::languages;
+            for (size_t i = 0; i < ids.size(); ++i) {
+                std::string code;
+                for (wchar_t ch : ids[i]) code.push_back(static_cast<char>(ch));
+                AppendMenuW(menu, MF_STRING | (currentCfg_.language == code ? MF_CHECKED : 0), static_cast<UINT_PTR>(i + 2), fc::i18n::LanguageName(ids[i]).c_str());
+            }
+            POINT popup{ item.rect.left, item.rect.bottom };
+            ClientToScreen(hwnd_, &popup);
+            UINT cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, popup.x, popup.y, 0, hwnd_, nullptr);
+            DestroyMenu(menu);
+            if (cmd == 1 || (cmd >= 2 && cmd - 2 < ids.size())) {
+                currentCfg_.language = "auto";
+                if (cmd >= 2) { currentCfg_.language.clear(); for (wchar_t ch : ids[cmd-2]) currentCfg_.language.push_back(static_cast<char>(ch)); }
+                fc::i18n::Select(currentCfg_.language);
+                NotifyConfigChanged(true, false);
+                const std::wstring title = std::wstring(L"FluidCursor v") + kAppVersionW + fc::i18n::Tr(L" Settings");
+                SetWindowTextW(hwnd_, title.c_str());
+                hoverIndex_ = -1;
+                RebuildLayout();
+                SetTooltipText(L"", {});
+                RequestRepaint();
+            }
+        }
+        else if (item.id == ACT_RESET_DEFAULTS && callbacks_.onResetDefaults) callbacks_.onResetDefaults();
         else if (item.id == ACT_OPEN_CONFIG && callbacks_.onOpenConfigFile) callbacks_.onOpenConfigFile();
         else if (item.id == ACT_RESTORE_CURSOR && callbacks_.onRestoreCursors) callbacks_.onRestoreCursors();
         else if (item.id == ACT_CHECK_UPDATES && callbacks_.onCheckUpdates) callbacks_.onCheckUpdates();

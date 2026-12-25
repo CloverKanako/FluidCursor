@@ -1,3 +1,4 @@
+#include "localization.h"
 #include "config.h"
 #include "cursor_guard.h"
 #include "input_wake.h"
@@ -245,6 +246,8 @@ public:
         std::wstring cfgPath = GetExeDirectory() + L"\\config.json";
         configMgr_ = std::make_unique<ConfigManager>(cfgPath);
         configMgr_->Load();
+        fc::i18n::Init(std::filesystem::path(GetExeDirectory()) / L"locales");
+        fc::i18n::Select(configMgr_->Get().language);
 
         // Offline GPU visual verification modes
         if (!previewOutPath.empty() || !shapesOutPath.empty() || !recoveryOutPath.empty()) {
@@ -404,6 +407,7 @@ private:
     }
 
     void ApplyLiveWindowPolicies(const AppConfig& cfg) {
+        fc::i18n::Select(cfg.language);
         ApplyHotkeys(cfg);
         ApplyTrayVisibility(cfg);
     }
@@ -417,8 +421,8 @@ private:
             if (!ok) {
                 int ans = MessageBoxW(
                     parent,
-                    L"无法连接到 GitHub Releases 检查更新（请检查网络或代理）。\n\n是否直接在浏览器打开发布页面查看？",
-                    L"检查更新",
+                    fc::i18n::Tr(L"Could not connect to GitHub Releases. Check your network or proxy.\n\nOpen the releases page in your browser?"),
+                    fc::i18n::Tr(L"Check for updates"),
                     MB_YESNO | MB_ICONINFORMATION);
                 if (ans == IDYES) {
                     ShellExecuteW(nullptr, L"open", L"https://github.com/lyfiiu/FluidCursor/releases/latest", nullptr, nullptr, SW_SHOWNORMAL);
@@ -427,14 +431,14 @@ private:
                 int wlen = MultiByteToWideChar(CP_UTF8, 0, latestTag.c_str(), -1, nullptr, 0);
                 std::wstring wTag(wlen > 1 ? static_cast<size_t>(wlen - 1) : 0, L'\0');
                 if (wlen > 1) MultiByteToWideChar(CP_UTF8, 0, latestTag.c_str(), -1, wTag.data(), wlen);
-                std::wstring msg = L"发现新版本 " + wTag + L"（当前版本 v" + kAppVersionW + L"）。\n\n是否前往 GitHub Releases 页面下载最新版？";
-                int ans = MessageBoxW(parent, msg.c_str(), L"发现新版本", MB_YESNO | MB_ICONINFORMATION);
+                std::wstring msg = fc::i18n::Tr(L"New version found ") + wTag + fc::i18n::Tr(L" (current version v") + kAppVersionW + fc::i18n::Tr(L").\n\nOpen GitHub Releases to download it?");
+                int ans = MessageBoxW(parent, msg.c_str(), fc::i18n::Tr(L"New version available"), MB_YESNO | MB_ICONINFORMATION);
                 if (ans == IDYES) {
                     ShellExecuteW(nullptr, L"open", L"https://github.com/lyfiiu/FluidCursor/releases/latest", nullptr, nullptr, SW_SHOWNORMAL);
                 }
             } else {
-                std::wstring msg = std::wstring(L"当前已是最新版本（v") + kAppVersionW + L"）。";
-                MessageBoxW(parent, msg.c_str(), L"检查更新", MB_OK | MB_ICONINFORMATION);
+                std::wstring msg = std::wstring(fc::i18n::Tr(L"You have the latest version (v")) + kAppVersionW + L"）。";
+                MessageBoxW(parent, msg.c_str(), fc::i18n::Tr(L"Check for updates"), MB_OK | MB_ICONINFORMATION);
             }
             updateCheckInFlight_.store(false);
         }).detach();
@@ -542,8 +546,8 @@ private:
         if (uiAccessActive_) {
             int ans = MessageBoxW(
                 parent,
-                L"当前正在运行系统界面覆盖版 (UIAccess)。\n\n点击“是”将卸载 Program Files\\FluidCursor 并清除本机自签名证书。",
-                L"卸载系统界面覆盖版",
+                fc::i18n::Tr(L"The system UI overlay (UIAccess) is active.\n\nClick Yes to uninstall Program Files\\FluidCursor and remove its locally trusted self-signed certificate."),
+                fc::i18n::Tr(L"Uninstall system UI overlay"),
                 MB_YESNO | MB_ICONQUESTION);
             if (ans == IDYES) {
                 if (UIAccessInstaller::LaunchElevatedUninstall(parent)) {
@@ -553,12 +557,8 @@ private:
         } else {
             int ans = MessageBoxW(
                 parent,
-                L"Windows 系统内核要求窗口具备 UIAccess 权限才能覆盖开始菜单、控制栏与系统输入法选字框。\n\n"
-                L"点击“是”后将请求管理员授权并自动完成（无需安装任何 SDK）：\n"
-                L"1. 更新 C:\\Program Files\\FluidCursor 中的程序。保留已有配置，缺少配置时导入便携版设置\n"
-                L"2. 写入 uiAccess 清单并创建仅本机信任的自签名证书\n"
-                L"3. 自动重启为系统界面覆盖版（可随时在设置中一键彻底卸载）\n\n是否继续？",
-                L"启用系统界面覆盖 (UIAccess)",
+                (std::wstring(fc::i18n::Tr(L"Windows requires UIAccess permission to draw over Start, system controls and IME candidate windows.\n\n")) + fc::i18n::Tr(L"Click Yes to request administrator approval and do the following (no SDK required):\n") + fc::i18n::Tr(L"1. Update C:\\Program Files\\FluidCursor, preserve existing configuration or import portable settings.\n") + fc::i18n::Tr(L"2. Add a UIAccess manifest and create a locally trusted self-signed certificate.\n") + fc::i18n::Tr(L"3. Restart with system UI overlay (uninstall from Settings at any time).\n\nContinue?")).c_str(),
+                fc::i18n::Tr(L"Enable system UI overlay (UIAccess)"),
                 MB_YESNO | MB_ICONINFORMATION);
             if (ans == IDYES) {
                 if (UIAccessInstaller::LaunchElevatedInstall(parent)) {
@@ -1641,6 +1641,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
             }
         }
         LocalFree(argv);
+    }
+
+    if (runInstallUIAccess || runUninstallUIAccess) {
+        fc::i18n::Init({});
+        fc::i18n::Select("auto");
     }
 
     if (runInstallUIAccess) {

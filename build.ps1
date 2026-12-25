@@ -21,6 +21,17 @@ if (-not (Test-Path $vcvars)) {
     throw "vcvars64.bat not found at $vcvars"
 }
 
+# Compile built-in catalogs as read-only resources, so the single executable
+# retains translations even without a locales directory.
+$localeResources = Get-ChildItem (Join-Path $ProjectRoot "locales") -File -Filter "*.json" |
+    Sort-Object Name | ForEach-Object {
+        if ($_.BaseName -notmatch '^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$' -or $_.BaseName.Length -gt 35) {
+            throw "Invalid locale filename: $($_.Name)"
+        }
+        'LOCALE_{0} FC_LOCALE "locales\\{1}"' -f $_.BaseName.Replace("-", "_"), $_.Name
+    }
+$localeResources | Set-Content -Path (Join-Path $BuildDir "locales.rc") -Encoding ASCII
+
 $sources = @(
     "src\main.cpp",
     "src\config.cpp",
@@ -75,7 +86,7 @@ $libs = @(
 ) -join " "
 
 $stdFlag = "/std:c++23preview"
-$clCmd = "cl.exe /nologo $stdFlag /EHsc /W4 /WX- /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN $optFlags /Fo`"build\\`" /Fe`"build\FluidCursor.exe`" $($sources -join ' ') /link $linkFlags $libs"
+$clCmd = "cl.exe /nologo $stdFlag /EHsc /W4 /WX- /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN $optFlags /Fo`"build\\`" /Fe`"build\FluidCursor.exe`" $($sources -join ' ') build\locales.res /link $linkFlags $libs"
 
 $batFile = Join-Path $BuildDir "run_build.bat"
 @"
@@ -85,6 +96,8 @@ if errorlevel 1 exit /b 1
 cl.exe /nologo $stdFlag /EHsc /utf-8 /MT /Fobuild\compile_tiles.obj /Febuild\compile_tiles.exe tools\compile_tiles.cpp d3dcompiler.lib
 if errorlevel 1 exit /b 1
 build\compile_tiles.exe > build\gpu_tiles_cs.h
+if errorlevel 1 exit /b 1
+rc.exe /nologo /fo build\locales.res build\locales.rc
 if errorlevel 1 exit /b 1
 $clCmd
 "@ | Set-Content -Path $batFile -Encoding ASCII
@@ -108,3 +121,5 @@ if ((Test-Path $srcCfg) -and (-not (Test-Path $dstCfg))) {
 
 Write-Host "Build succeeded: $outExe" -ForegroundColor Green
 Get-Item $outExe | Select-Object Name, Length, LastWriteTime
+
+Copy-Item -Path (Join-Path $ProjectRoot "locales") -Destination $BuildDir -Recurse -Force
