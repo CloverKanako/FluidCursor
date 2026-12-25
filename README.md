@@ -58,8 +58,10 @@ A lightweight Windows cursor overlay built with **C++23 and 2D signed distance f
 
 ## 快速上手 / Quick Start
 
-1. 前往 [Releases](https://github.com/lyfiiu/FluidCursor/releases/latest) 下载 `FluidCursor-win64-portable.zip` 并解压到任意文件夹。
-2. 双击运行 `FluidCursor.exe`（启动后出现在右下角系统托盘；若程序已在运行，再次双击可直接唤出设置面板）。
+1. 前往 [Releases](https://github.com/lyfiiu/FluidCursor/releases/latest) 下载对应系统安装包：
+   - **Windows 10/11 (x64)**：下载 `FluidCursor-win64-portable.zip` 解压后运行 `FluidCursor.exe`
+   - **macOS 14+ (Apple Silicon & Intel 通用版)**：下载 `FluidCursor-macos-universal.zip` 解压后打开 `FluidCursor.app`（详细说明与源码见 [macos/README.md](macos/README.md)）
+2. Windows 启动后出现在右下角系统托盘（若程序已在运行，再次双击可直接唤出设置面板）。
 3. 全局快捷键：
    - **`Ctrl + Alt + M`**：一键暂停 / 恢复动态变形特效
    - **`Ctrl + Alt + S`**：随时打开设置面板（隐藏托盘图标后也能快速唤出）

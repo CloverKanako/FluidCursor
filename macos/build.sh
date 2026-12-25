@@ -12,11 +12,29 @@ cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/FluidCursor.icns "$APP/Contents/Resources/FluidCursor.icns"
 
 ARCH="${ARCH:-$(uname -m)}"
-echo "== compiling ($ARCH) =="
-swiftc -O -swift-version 5 -target "${ARCH}-apple-macos14.0" \
-  -framework AppKit -framework Metal -framework QuartzCore -framework Carbon \
-  -o "$APP/Contents/MacOS/$APP_NAME" \
-  Sources/*.swift
+if [ "$ARCH" = "universal" ]; then
+  echo "== compiling (arm64 + x86_64 universal) =="
+  mkdir -p "$BUILD_DIR/slices"
+  swiftc -O -swift-version 5 -target "arm64-apple-macos14.0" \
+    -framework AppKit -framework Metal -framework QuartzCore -framework Carbon \
+    -o "$BUILD_DIR/slices/${APP_NAME}_arm64" \
+    Sources/*.swift
+  swiftc -O -swift-version 5 -target "x86_64-apple-macos14.0" \
+    -framework AppKit -framework Metal -framework QuartzCore -framework Carbon \
+    -o "$BUILD_DIR/slices/${APP_NAME}_x86_64" \
+    Sources/*.swift
+  lipo -create \
+    "$BUILD_DIR/slices/${APP_NAME}_arm64" \
+    "$BUILD_DIR/slices/${APP_NAME}_x86_64" \
+    -output "$APP/Contents/MacOS/$APP_NAME"
+  rm -rf "$BUILD_DIR/slices"
+else
+  echo "== compiling ($ARCH) =="
+  swiftc -O -swift-version 5 -target "${ARCH}-apple-macos14.0" \
+    -framework AppKit -framework Metal -framework QuartzCore -framework Carbon \
+    -o "$APP/Contents/MacOS/$APP_NAME" \
+    Sources/*.swift
+fi
 
 echo "== signing (ad-hoc) =="
 codesign --force --sign - --timestamp=none "$APP" >/dev/null
